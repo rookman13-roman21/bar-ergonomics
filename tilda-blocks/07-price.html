@@ -2,7 +2,7 @@
   БЛОК 07 — СТОИМОСТЬ  [id="price"]
   Место: после специалиста (06), перед FAQ (08)
   Задача: главная CTA-карточка с ценой и кнопкой заявки
-  Содержит: карточка с тенью, цена, что входит, CTA
+  Содержит: карточка с тенью, цена, что входит, CTA, скидка на оборудование
   Фон: #F5F5F5
 -->
 
@@ -240,6 +240,90 @@
     display: block;
   }
 
+  /* Бонус для клиентов проекта */
+  .mbs-price__equipment-benefit {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 18px;
+    align-items: center;
+    padding: 22px 24px;
+    border: 2px solid #B6D8AB;
+    border-radius: 20px;
+    background: #E7F2E3;
+  }
+
+  .mbs-price__equipment-icon {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 16px;
+    background: #FFFFFF;
+    color: #417033;
+  }
+  .mbs-price__equipment-icon svg {
+    width: 25px;
+    height: 25px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mbs-price__equipment-label {
+    margin: 0 0 5px;
+    color: #417033;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.07em;
+    line-height: 1;
+    text-transform: uppercase;
+  }
+
+  .mbs-price__equipment-title {
+    margin: 0 0 5px;
+    color: #1F1F1F;
+    font-size: 20px;
+    font-weight: 900;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+  }
+
+  .mbs-price__equipment-text {
+    margin: 0;
+    max-width: 570px;
+    color: #555555;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.45;
+  }
+
+  .mbs-price__equipment-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    padding: 0 22px;
+    border: 2px solid rgba(65, 112, 51, 0.28);
+    border-radius: 999px;
+    background: #FFFFFF;
+    color: #417033 !important;
+    text-decoration: none !important;
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1;
+    white-space: nowrap;
+    transition: border-color 0.2s, background 0.2s, transform 0.2s;
+  }
+  .mbs-price__equipment-link:hover {
+    border-color: #417033;
+    background: rgba(255, 255, 255, 0.72);
+    color: #417033 !important;
+    transform: translateY(-1px);
+  }
+
   /* ─── Адаптив ─── */
   @media (max-width: 900px) {
     .mbs-price__card {
@@ -248,6 +332,13 @@
       padding: 36px 32px;
     }
     .mbs-price__amount { font-size: 46px; }
+    .mbs-price__equipment-benefit {
+      grid-template-columns: auto 1fr;
+    }
+    .mbs-price__equipment-link {
+      grid-column: 1 / -1;
+      width: 100%;
+    }
   }
 
   @media (max-width: 820px) {
@@ -255,6 +346,12 @@
     .mbs-price__title { font-size: 26px; }
     .mbs-price__card { padding: 28px 20px; }
     .mbs-price__amount { font-size: 42px; }
+    .mbs-price__equipment-benefit {
+      grid-template-columns: 1fr;
+      gap: 14px;
+      padding: 20px;
+    }
+    .mbs-price__equipment-title { font-size: 19px; }
   }
 </style>
 
@@ -275,7 +372,7 @@
         <div class="mbs-price__amount">40 000 <span>₽</span></div>
         <p class="mbs-price__note">Итоговая цена зависит от сложности проекта и&nbsp;площади бара. <strong>Точная стоимость — после брифа.</strong></p>
 
-        <a href="https://barengineering.bitrix24site.ru/Bar/" target="_blank" class="mbs-price__btn">Заполнить анкету</a>
+        <a href="https://barengineering.bitrix24site.ru/Bar/" target="_blank" rel="noopener noreferrer" class="mbs-price__btn">Заполнить анкету</a>
         <a href="#consalt" class="mbs-price__consult">Или задать вопрос →</a>
 
         <div class="mbs-price__timing">
@@ -315,6 +412,18 @@
             <span>Чек-лист запуска бара<span class="mbs-price__list-sub">Бонус: что проверить перед монтажом и в день открытия</span></span>
           </li>
         </ul>
+      </div>
+
+      <div class="mbs-price__equipment-benefit">
+        <span class="mbs-price__equipment-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" focusable="false"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 7v13M12 7H7.5A2.5 2.5 0 1 1 10 4.5L12 7zm0 0h4.5A2.5 2.5 0 1 0 14 4.5L12 7z"></path></svg>
+        </span>
+        <div class="mbs-price__equipment-copy">
+          <p class="mbs-price__equipment-label">Бонус к проекту</p>
+          <h3 class="mbs-price__equipment-title">Персональная скидка на оборудование</h3>
+          <p class="mbs-price__equipment-text">Закажите проект барной эргономики и получите скидку на оборудование в магазине MBS. Размер и условия скидки уточнит менеджер.</p>
+        </div>
+        <a href="https://baristaschool.ru/shop" target="_blank" rel="noopener noreferrer" class="mbs-price__equipment-link">Посмотреть оборудование →</a>
       </div>
 
     </div>

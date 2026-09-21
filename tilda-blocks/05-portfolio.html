@@ -25,14 +25,71 @@
     gap: 24px;
     margin-bottom: 34px;
   }
+  .mbs-3d-cases__label-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
   .mbs-3d-cases__label {
     display: inline-block;
-    margin: 0 0 12px;
+    margin: 0;
     color: var(--mbs-3d-green);
     font-size: 13px;
     font-weight: 900;
     letter-spacing: .02em;
     text-transform: uppercase;
+  }
+  .mbs-3d-cases__share {
+    display: inline-grid;
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    flex: none;
+    padding: 0;
+    place-items: center;
+    border: 1px solid #d9ead5;
+    border-radius: 50%;
+    background: #fff;
+    color: var(--mbs-3d-green);
+    cursor: pointer;
+    line-height: 0;
+    transition: background .2s ease, border-color .2s ease, color .2s ease, transform .2s ease;
+  }
+  .mbs-3d-cases__share:hover {
+    border-color: #4f883e;
+    background: #e7f2e3;
+    transform: translateY(-1px);
+  }
+  .mbs-3d-cases__share:focus-visible { outline: 3px solid #b6d8ab; outline-offset: 2px; }
+  .mbs-3d-cases__share.is-copied { border-color: #4f883e; background: var(--mbs-3d-green); color: #fff; }
+  .mbs-3d-cases__share svg {
+    display: block;
+    width: 17px;
+    height: 17px;
+    pointer-events: none;
+  }
+  .mbs-3d-cases__share--dialog {
+    width: 46px !important;
+    min-width: 46px !important;
+    max-width: 46px !important;
+    height: 46px !important;
+    min-height: 46px !important;
+    max-height: 46px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+  }
+  .mbs-3d-cases__share--dialog svg { width: 20px; height: 20px; }
+  .mbs-3d-cases__sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
   .mbs-3d-cases__title {
     max-width: 720px;
@@ -58,7 +115,8 @@
     display: flex;
     gap: 18px;
     overflow-x: auto;
-    padding: 2px 1px 18px;
+    margin-top: -10px;
+    padding: 12px 1px 18px;
     scroll-behavior: smooth;
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
@@ -191,6 +249,9 @@
     width: min(1040px, calc(100vw - 32px));
     max-width: 1040px;
     max-height: min(900px, calc(100dvh - 32px));
+    position: fixed;
+    inset: 0;
+    margin: auto;
     padding: 0;
     border: 0;
     border-radius: 20px;
@@ -210,8 +271,10 @@
     padding: 30px 32px 24px;
     border-bottom: 1px solid #dfe9db;
   }
+  .mbs-3d-cases-dialog__header-actions { display: flex; flex: none; align-items: center; gap: 10px; }
+  .mbs-3d-cases-dialog__header > div:first-child { min-width: 0; }
   .mbs-3d-cases-dialog__eyebrow { margin: 0 0 10px; color: var(--mbs-3d-green); font-size: 13px; font-weight: 900; text-transform: uppercase; }
-  .mbs-3d-cases-dialog h2 { margin: 0; font-size: clamp(28px, 4vw, 44px); line-height: 1; letter-spacing: -.045em; }
+  .mbs-3d-cases-dialog h2 { margin: 0; overflow-wrap: anywhere; font-size: clamp(28px, 4vw, 44px); line-height: 1; letter-spacing: -.045em; }
   .mbs-3d-cases-dialog__close {
     display: grid;
     width: 46px !important;
@@ -227,9 +290,15 @@
     border-radius: 50% !important;
     background: #fff;
     color: #34563b;
-    font-size: 34px;
-    line-height: 1;
+    line-height: 0;
     cursor: pointer;
+  }
+  .mbs-3d-cases-dialog__close:hover { border-color: #8fbd82; background: #e7f2e3; }
+  .mbs-3d-cases-dialog__close svg {
+    display: block;
+    width: 20px;
+    height: 20px;
+    pointer-events: none;
   }
   .mbs-3d-cases-dialog__content { overflow-y: auto; padding: 28px 32px; }
   .mbs-3d-cases-dialog__description { max-width: 780px; margin: 0; color: #58675a; font-size: 18px; line-height: 1.5; }
@@ -280,9 +349,15 @@
     border-radius: 50% !important;
     background: rgba(255,255,255,.94);
     color: #36533b;
-    font-size: 25px;
+    line-height: 0;
     cursor: pointer;
     transform: translateY(-50%);
+  }
+  .mbs-3d-cases-dialog__nav svg {
+    display: block;
+    width: 24px;
+    height: 24px;
+    pointer-events: none;
   }
   .mbs-3d-cases-dialog__nav[disabled] { opacity: .45; cursor: default; }
   .mbs-3d-cases-dialog__nav--previous { left: 20px; }
@@ -314,6 +389,46 @@
   .mbs-3d-cases__lead { border: 1px solid #b6d8ab; color: var(--mbs-3d-green) !important; }
   .mbs-3d-cases__lead:hover { background: #e7f2e3; }
 
+  .mbs-3d-cases-dialog--gallery {
+    height: min(900px, calc(100dvh - 32px));
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__panel {
+    height: 100%;
+    min-height: 0;
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__header {
+    flex: none;
+    padding: 18px 24px 14px;
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__eyebrow { margin-bottom: 6px; }
+  .mbs-3d-cases-dialog--gallery h2 { font-size: clamp(28px, 3vw, 36px); }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__content {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 18px 24px 0;
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__back { flex: none; align-self: flex-start; }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__gallery-title {
+    flex: none;
+    margin: 8px 0 14px;
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__stage {
+    width: 100%;
+    min-height: 0;
+    flex: 1;
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__stage img {
+    min-height: 0;
+    max-height: none;
+  }
+  .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__actions {
+    flex: none;
+    padding: 16px 24px;
+  }
+
   @media (max-width: 900px) {
     .mbs-3d-cases { padding: 68px 16px; }
     .mbs-3d-cases__header { align-items: flex-start; flex-direction: column; }
@@ -324,6 +439,7 @@
     .mbs-3d-cases__title { font-size: 36px; }
     .mbs-3d-cases__subtitle { font-size: 16px; }
     .mbs-3d-cases-dialog { width: 100vw; max-height: 100dvh; border-radius: 0; }
+    .mbs-3d-cases-dialog--gallery { height: 100dvh; }
     .mbs-3d-cases-dialog__header { padding: 24px 20px 20px; }
     .mbs-3d-cases-dialog__content { padding: 22px 20px; }
     .mbs-3d-cases-dialog__description { font-size: 17px; }
@@ -341,6 +457,9 @@
     }
     .mbs-3d-cases-dialog__nav--previous { left: 12px; }
     .mbs-3d-cases-dialog__nav--next { right: 12px; }
+    .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__header { padding: 16px 20px 14px; }
+    .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__content { padding: 16px 20px 0; }
+    .mbs-3d-cases-dialog--gallery .mbs-3d-cases-dialog__actions { padding: 16px 20px; }
   }
 </style>
 
@@ -353,7 +472,12 @@
   <div class="mbs-3d-cases__wrap">
     <div class="mbs-3d-cases__header">
       <div>
-        <p class="mbs-3d-cases__label">Реализованные проекты</p>
+        <div class="mbs-3d-cases__label-row">
+          <p class="mbs-3d-cases__label">Реализованные проекты</p>
+          <button class="mbs-3d-cases__share js-mbs-3d-share-section" type="button" data-copy-title="Скопировать ссылку на все кейсы" aria-label="Скопировать ссылку на все кейсы" title="Скопировать ссылку на все кейсы">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 8h11v11H8zM5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </button>
+        </div>
         <h2 class="mbs-3d-cases__title">Посмотрите барные зоны в 3D</h2>
         <p class="mbs-3d-cases__subtitle">Откройте историю проекта, посмотрите визуализацию и пройдитесь по подготовленному бару.</p>
       </div>
@@ -363,6 +487,7 @@
       <div class="mbs-3d-cases__rail" role="list"></div>
       <button class="mbs-3d-cases__arrow mbs-3d-cases__arrow--next" type="button" aria-label="Следующий проект" disabled>→</button>
     </div>
+    <div class="mbs-3d-cases__sr-only" data-mbs-3d-copy-status aria-live="polite"></div>
   </div>
 </section>
 
@@ -377,6 +502,8 @@
   var rail = section.querySelector('.mbs-3d-cases__rail');
   var previous = section.querySelector('.mbs-3d-cases__arrow--previous');
   var next = section.querySelector('.mbs-3d-cases__arrow--next');
+  var sectionShare = section.querySelector('.js-mbs-3d-share-section');
+  var copyStatus = section.querySelector('[data-mbs-3d-copy-status]');
   var assetPath = /^\/api\/public\/case-assets\/[a-f0-9]{64}\.(?:webp|jpe?g)$/u;
   var tokenPattern = /^[A-Za-z0-9_-]{20,64}$/u;
   var dialog;
@@ -433,6 +560,103 @@
     element.textContent = value;
     parent.appendChild(element);
     return element;
+  }
+
+  function createLineIcon(pathData) {
+    var namespace = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(namespace, 'svg');
+    var path = document.createElementNS(namespace, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    path.setAttribute('d', pathData);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function shareUrl(item) {
+    var currentUrl = new URL(window.location.href);
+    var url = new URL(currentUrl.pathname, currentUrl.origin);
+    if (item) url.searchParams.set('mbsCase', item.token);
+    url.hash = section.id || 'cases';
+    return url.toString();
+  }
+
+  function fallbackCopy(value) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var input = document.createElement('textarea');
+        input.value = value;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        var copied = document.execCommand('copy');
+        document.body.removeChild(input);
+        if (!copied) throw new Error('Copy command was rejected');
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  function copyText(value) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(value).catch(function () { return fallbackCopy(value); });
+    }
+    return fallbackCopy(value);
+  }
+
+  function setShareIcon(button, copied) {
+    var path = copied
+      ? 'M5 12l4 4L19 6'
+      : 'M8 8h11v11H8zM5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1';
+    button.replaceChildren(createLineIcon(path));
+  }
+
+  function showCopyResult(button, text, copied) {
+    window.clearTimeout(button._mbs3dCopyTimer);
+    button.classList.toggle('is-copied', copied);
+    button.setAttribute('aria-label', text);
+    button.setAttribute('title', text);
+    setShareIcon(button, copied);
+    if (copyStatus) copyStatus.textContent = text;
+    button._mbs3dCopyTimer = window.setTimeout(function () {
+      var copyTitle = button.getAttribute('data-copy-title') || 'Скопировать ссылку';
+      button.classList.remove('is-copied');
+      button.setAttribute('aria-label', copyTitle);
+      button.setAttribute('title', copyTitle);
+      setShareIcon(button, false);
+    }, 2200);
+  }
+
+  function copyShareLink(button, item) {
+    copyText(shareUrl(item))
+      .then(function () { showCopyResult(button, item ? 'Ссылка на кейс скопирована' : 'Ссылка на все кейсы скопирована', true); })
+      .catch(function () { showCopyResult(button, 'Не удалось скопировать ссылку', false); });
+  }
+
+  function createCaseShareButton(item) {
+    var button = document.createElement('button');
+    var title = 'Скопировать ссылку на кейс «' + item.name + '»';
+    button.type = 'button';
+    button.className = 'mbs-3d-cases__share mbs-3d-cases__share--dialog';
+    button.setAttribute('data-copy-title', title);
+    button.setAttribute('aria-label', title);
+    button.setAttribute('title', title);
+    setShareIcon(button, false);
+    button.addEventListener('click', function (event) {
+      event.stopPropagation();
+      copyShareLink(button, item);
+    });
+    return button;
   }
 
   function createProjectLink(className, item, text) {
@@ -593,7 +817,7 @@
     var previousButton = document.createElement('button');
     previousButton.type = 'button';
     previousButton.className = 'mbs-3d-cases-dialog__nav mbs-3d-cases-dialog__nav--previous';
-    previousButton.textContent = '←';
+    previousButton.appendChild(createLineIcon('M19 12H5m6-6-6 6 6 6'));
     previousButton.setAttribute('aria-label', 'Предыдущее фото');
     previousButton.disabled = dialogState.index === 0;
     previousButton.addEventListener('click', before);
@@ -604,7 +828,7 @@
     var nextButton = document.createElement('button');
     nextButton.type = 'button';
     nextButton.className = 'mbs-3d-cases-dialog__nav mbs-3d-cases-dialog__nav--next';
-    nextButton.textContent = '→';
+    nextButton.appendChild(createLineIcon('M5 12h14m-6-6 6 6-6 6'));
     nextButton.setAttribute('aria-label', 'Следующее фото');
     nextButton.disabled = dialogState.index >= images.length - 1;
     nextButton.addEventListener('click', after);
@@ -619,6 +843,7 @@
   function renderDialog() {
     var activeDialog = ensureDialog();
     var item = dialogState.item;
+    activeDialog.classList.toggle('mbs-3d-cases-dialog--gallery', dialogState.screen === 'gallery');
     activeDialog.replaceChildren();
     var panel = document.createElement('article');
     panel.className = 'mbs-3d-cases-dialog__panel';
@@ -631,9 +856,12 @@
     close.type = 'button';
     close.className = 'mbs-3d-cases-dialog__close';
     close.setAttribute('aria-label', 'Закрыть историю проекта');
-    close.textContent = '×';
+    close.appendChild(createLineIcon('M6 6l12 12M18 6 6 18'));
     close.addEventListener('click', function () { activeDialog.close(); });
-    header.append(heading, close);
+    var headerActions = document.createElement('div');
+    headerActions.className = 'mbs-3d-cases-dialog__header-actions';
+    headerActions.append(createCaseShareButton(item), close);
+    header.append(heading, headerActions);
     var content = document.createElement('div');
     content.className = 'mbs-3d-cases-dialog__content';
     if (dialogState.screen === 'gallery') renderGallery(content); else renderOverview(content, item);
@@ -647,6 +875,17 @@
     renderDialog();
     lockBackground();
     ensureDialog().showModal();
+  }
+
+  function openLinkedCase(items) {
+    var token = new URL(window.location.href).searchParams.get('mbsCase');
+    if (!token || !tokenPattern.test(token)) return;
+    var linkedItem = items.find(function (item) { return item.token === token; });
+    if (!linkedItem) return;
+    window.requestAnimationFrame(function () {
+      section.scrollIntoView({ block: 'start' });
+      openStory(linkedItem);
+    });
   }
 
   function createCard(item) {
@@ -686,6 +925,7 @@
 
   previous.addEventListener('click', function () { rail.scrollBy({ left: -carouselStep(), behavior: 'smooth' }); });
   next.addEventListener('click', function () { rail.scrollBy({ left: carouselStep(), behavior: 'smooth' }); });
+  if (sectionShare) sectionShare.addEventListener('click', function () { copyShareLink(sectionShare, null); });
   rail.addEventListener('scroll', updateCarouselButtons, { passive: true });
   window.addEventListener('resize', updateCarouselButtons);
 
@@ -696,6 +936,7 @@
       if (!cases.length) return;
       rail.replaceChildren.apply(rail, cases.map(createCard));
       updateCarouselButtons();
+      openLinkedCase(cases);
     })
     .catch(function () { updateCarouselButtons(); });
 }());
