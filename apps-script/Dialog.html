@@ -83,6 +83,15 @@
     color: #202124;
     font-weight: 500;
   }
+  .preview-photo {
+    display: block;
+    width: 100%;
+    max-height: 160px;
+    object-fit: contain;
+    background: #fff;
+    border-radius: 6px;
+    margin-bottom: 10px;
+  }
   .preview-title {
     font-size: 13px;
     font-weight: 600;
@@ -271,7 +280,12 @@
       ['Цена',                    eq.price ? formatPrice(eq.price) : ''],  // #4
     ];
 
-    var html = '<div class="preview-title">' + esc(eq.producer) + '</div>';
+    var html = '';
+    if (eq.photo && /^https?:\/\//i.test(eq.photo)) {
+      html += '<img class="preview-photo" alt="" src="' + esc(eq.photo).replace(/"/g, '&quot;') + '"'
+        + ' onerror="this.style.display=\'none\'">';
+    }
+    html += '<div class="preview-title">' + esc(eq.producer) + '</div>';
     fields.forEach(function (f) {
       if (f[1]) {
         html += '<div class="preview-row">'
@@ -281,8 +295,8 @@
       }
     });
     // #1: исправленная проверка — сравниваем по eq.producer, а не eq.category
-    var emptyHtml = '<div class="preview-title">' + esc(eq.producer) + '</div>';
-    if (html === emptyHtml) {
+    var hasFields = fields.some(function (f) { return f[1]; });
+    if (!hasFields) {
       html += '<div class="preview-empty" style="margin-top:6px">Нет данных о характеристиках</div>';
     }
 

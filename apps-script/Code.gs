@@ -17,33 +17,122 @@
 const EQUIPMENT_SHEET  = 'Оборудование';
 const LIBRARY_SHEET    = 'Бибилиотека оборудования';
 const LOG_SHEET        = 'Лог изменений';
-const LIB_HEADER_ROW   = 2;
-const LIB_DATA_START   = 3;
 
-// Индексы столбцов библиотеки (0-based)
-// Структура: A=Название, B=Производитель, C=Размеры, D=кВт, E=Вода, F=Цена, G=Категория
-const LIB = {
-  NAME:       0,  // A: Название
-  PRODUCER:   1,  // B: Производитель / модель
-  DIMENSIONS: 2,  // C: Размеры Ш-Г-В
-  KW:         3,  // D: кВт
-  WATER:      4,  // E: Подключение к воде
-  PRICE:      5,  // F: Цена
-  CATEGORY:   6,  // G: Категория
-};
+// ──────────────────────────────────────────
+// Столбцы ищутся по заголовкам, а не по номерам.
+// Столбцы можно переставлять как угодно — важно не менять текст заголовков.
+// Совпадение: заголовок (без регистра, лишних пробелов и переносов) равен
+// одному из вариантов или начинается с него.
+// ──────────────────────────────────────────
 
-// Номера столбцов «Оборудование» (1-based для Sheets API)
-const EQ = {
-  NUMBER:     1,  // A: Номер на плане
-  CATEGORY:   2,  // B: Категория (выпадающий список категорий)
-  NAME:       3,  // C: Производитель / модель (зависит от B)
-  QTY:        4,  // D: Количество (не трогаем)
-  DIMENSIONS: 5,  // E: Размеры ← авто
-  KW:         6,  // F: кВт ← авто
-  WATER:      7,  // G: Подключение к воде ← авто
-  PRICE:      8,  // H: Цена ← авто
-  TOTAL:      9,  // I: Сумма (не трогаем — там формула)
+// Библиотека: индексы 0-based (позиция в строке getValues)
+const LIB_HEADERS = {
+  NAME:       ['тип'],                                 // Тип: «Кофемашина», «Термос»
+  PRODUCER:   ['название', 'производитель'],           // Модель, в ячейке — ссылка на товар
+  DIMENSIONS: ['шхгхв', 'размеры', 'ш-г-в'],
+  KW:         ['квт'],
+  WATER:      ['подлючение к воде', 'подключение к воде', 'вода'],
+  PRICE:      ['цена'],
+  CATEGORY:   ['категория'],                           // Раздел сметы: «Кофемашины», «Лёд»
+  PHOTO_URL:  ['ссылка на фото'],
+  PHOTO:      ['фото'],                                // Формула =IMAGE(ссылка на фото)
 };
+const LIB_REQUIRED = ['NAME', 'PRODUCER', 'DIMENSIONS', 'KW', 'WATER', 'PRICE', 'CATEGORY'];
+
+// «Оборудование»: номера 1-based (для getRange)
+const EQ_HEADERS = {
+  NUMBER:     ['номер на плане', 'номер'],
+  CATEGORY:   ['категория'],
+  NAME:       ['название производителя', 'название', 'модель'],
+  QTY:        ['количество'],
+  DIMENSIONS: ['размеры'],
+  KW:         ['квт'],
+  WATER:      ['подключение к воде', 'подлючение к воде', 'вода'],
+  PRICE:      ['цена'],
+  TOTAL:      ['сумма'],
+  PHOTO:      ['фото'],
+};
+const EQ_REQUIRED = ['NUMBER', 'CATEGORY', 'NAME', 'QTY', 'DIMENSIONS', 'KW', 'WATER', 'PRICE', 'TOTAL'];
+
+// Авто-поля строки «Оборудование», которые скрипт заполняет и очищает.
+// Количество и Фото (формула) не трогаем.
+const EQ_AUTO_KEYS = ['DIMENSIONS', 'KW', 'WATER', 'PRICE', 'TOTAL'];
+// Столбцы, которые подсвечиваются зелёным после выбора модели
+const EQ_HIGHLIGHT_KEYS = ['NAME', 'QTY', 'DIMENSIONS', 'KW', 'WATER', 'PRICE'];
+
+const LIB_CACHE_KEY = 'LIBRARY_DATA_V2';
+
+let colsCache_ = null;  // живёт одно выполнение скрипта
+
+function normHeader_(s) {
+  return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+}
+
+/** Находит строку заголовков (первая из 1–3, где есть «цена») и столбцы по вариантам */
+function resolveColumns_(sheet, spec, required, oneBased) {
+  const lastCol = sheet.getLastColumn();
+  const top     = sheet.getRange(1, 1, Math.min(3, sheet.getMaxRows()), lastCol).getValues();
+  let headerRow = 1;
+  for (let r = 0; r < top.length; r++) {
+    if (top[r].some(v => normHeader_(v).indexOf('цена') === 0)) { headerRow = r + 1; break; }
+  }
+  const headers = top[headerRow - 1].map(normHeader_);
+  const map  = { HEADER_ROW: headerRow, DATA_START: headerRow + 1, LAST_COL: lastCol };
+  const used = new Set();
+  // Сначала точные совпадения, затем «начинается с» — чтобы «фото» не забрал «ссылка на фото»
+  for (const pass of ['exact', 'prefix']) {
+    for (const key of Object.keys(spec)) {
+      if (map[key] !== undefined) continue;
+      for (const variant of spec[key].map(normHeader_)) {
+        const idx = headers.findIndex((h, i) => !used.has(i) && h &&
+          (pass === 'exact' ? h === variant : h.indexOf(variant) === 0));
+        if (idx !== -1) { map[key] = oneBased ? idx + 1 : idx; used.add(idx); break; }
+      }
+    }
+  }
+  const missing = required.filter(k => map[k] === undefined);
+  if (missing.length) {
+    const names = missing.map(k => '«' + spec[k][0] + '»').join(', ');
+    throw new Error(`На листе «${sheet.getName()}» не найдены столбцы: ${names}. ` +
+      'Проверьте текст заголовков в первой строке.');
+  }
+  return map;
+}
+
+function cols_() {
+  if (colsCache_) return colsCache_;
+  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+  const lib = ss.getSheetByName(LIBRARY_SHEET);
+  const eq  = ss.getSheetByName(EQUIPMENT_SHEET);
+  colsCache_ = {
+    lib: lib ? resolveColumns_(lib, LIB_HEADERS, LIB_REQUIRED, false) : {},
+    eq:  eq  ? resolveColumns_(eq,  EQ_HEADERS,  EQ_REQUIRED,  true)  : {},
+  };
+  return colsCache_;
+}
+
+// LIB.X / EQ.X читаются как раньше, но значения берутся из заголовков
+const LIB = {};
+const EQ  = {};
+Object.keys(LIB_HEADERS).concat(['HEADER_ROW', 'DATA_START', 'LAST_COL'])
+  .forEach(k => Object.defineProperty(LIB, k, { get: () => cols_().lib[k] }));
+Object.keys(EQ_HEADERS).concat(['HEADER_ROW', 'DATA_START', 'LAST_COL'])
+  .forEach(k => Object.defineProperty(EQ, k, { get: () => cols_().eq[k] }));
+
+/** Номер первой строки данных библиотеки */
+function libDataStart_() { return LIB.DATA_START; }
+
+/** Буква столбца по номеру 1-based */
+function colLetter_(n) {
+  let s = '';
+  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
+/** Диапазоны отдельных ячеек строки по списку ключей EQ — для RangeList */
+function eqCellsA1_(sheet, row, keys) {
+  return keys.filter(k => EQ[k]).map(k => sheet.getRange(row, EQ[k]).getA1Notation());
+}
 
 // Каноничный список категорий — единый источник истины для GPT-prompt и валидаций
 const KNOWN_CATEGORIES = [
@@ -78,6 +167,7 @@ function onOpen() {
       .addItem('🔑 Настроить OpenAI ключ', 'setOpenAIKey')
       .addItem('🔗 Импортировать из URL', 'importFromUrlMenu')
       .addItem('💰 Обновить цены из URL', 'refreshPricesFromUrls')
+      .addItem('🖼 Подтянуть фото по ссылкам', 'fillMissingPhotos')
       .addSeparator()
       .addSubMenu(
         SpreadsheetApp.getUi().createMenu('📊 Сортировка библиотеки')
@@ -186,8 +276,10 @@ function onEdit(e) {
 function handleLibraryUrlInput_(sheet, e) {
   const col = e.range.getColumn();
   const row = e.range.getRow();
-  if (col !== 2) return;
-  if (row < LIB_DATA_START) return;
+  // Любая ручная правка библиотеки — сбрасываем кэш, чтобы списки сразу видели изменения
+  CacheService.getScriptCache().remove(LIB_CACHE_KEY);
+  if (col !== LIB.PRODUCER + 1) return;   // URL вставляют в столбец «Название»
+  if (row < libDataStart_()) return;
 
   const val = String(e.value || '').trim();
   if (!/^https?:\/\//i.test(val)) return;
@@ -256,25 +348,10 @@ function processQueuedUrl_() {
       return;
     }
 
-    sheet.getRange(row, 1, 1, 7).setValues([[
-      data.name       || '',   // A
-      data.producer   || '',   // B
-      data.dimensions || '',   // C
-      data.kw         || '',   // D
-      data.water      || '',   // E
-      data.price      || '',   // F
-      data.category   || '',   // G
-    ]]);
+    writeLibraryRow_(sheet, row, data, url);
 
-    const richText = SpreadsheetApp.newRichTextValue()
-      .setText(data.producer)
-      .setLinkUrl(url)
-      .build();
-    sheet.getRange(row, 2).setRichTextValue(richText);
-
-    CacheService.getScriptCache().remove('LIBRARY_DATA');
-
-    ss.toast(`✅ Добавлено: ${data.name} — ${data.producer}`, 'Готово', 6);
+    ss.toast(`✅ Добавлено: ${data.name} — ${data.producer}` +
+      (data.photo ? ' (с фото)' : ' (фото не найдено)'), 'Готово', 6);
   } catch (err) {
     ss.toast('❌ ' + err.message, 'Ошибка импорта', 10);
     logChange_('❌ Ошибка импорта URL: ' + url + ' — ' + err.message, 0);
@@ -288,6 +365,7 @@ function fetchEquipmentFromUrl_(url) {
 
   // 1. Загружаем страницу
   let pageText = '';
+  let photoCandidates = [];
   try {
     const resp = UrlFetchApp.fetch(url, {
       muteHttpExceptions: true,
@@ -302,6 +380,8 @@ function fetchEquipmentFromUrl_(url) {
     const code = resp.getResponseCode();
     if (code !== 200) throw new Error(`HTTP ${code} при загрузке страницы`);
     const html = resp.getContentText('UTF-8');
+    // Фото товара ищем в разметке до того, как вырежем теги
+    photoCandidates = extractPhotoCandidates_(html, url);
     pageText = html
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -361,7 +441,234 @@ function fetchEquipmentFromUrl_(url) {
   } catch (e) {
     throw new Error('GPT вернул некорректный JSON: ' + clean.slice(0, 200));
   }
+  // 3. Фото: первая ссылка из разметки, которая реально отдаёт картинку
+  result.photo = pickWorkingPhoto_(photoCandidates);
   return result;
+}
+
+// ──────────────────────────────────────────
+// Фото товара
+// ──────────────────────────────────────────
+
+/**
+ * Достаёт из HTML страницы товара ссылки на главное фото, в порядке надёжности:
+ * og:image → twitter:image → image из JSON-LD Product → link rel=image_src → itemprop=image.
+ * Относительные ссылки приводятся к абсолютным.
+ */
+function extractPhotoCandidates_(html, pageUrl) {
+  const out  = [];
+  const add  = u => {
+    if (!u) return;
+    u = String(u).trim().replace(/&amp;/g, '&');
+    if (!u || /^data:/i.test(u)) return;
+    const abs = absoluteUrl_(u, pageUrl);
+    if (abs && out.indexOf(abs) === -1) out.push(abs);
+  };
+  const metaContent = (attr, name) => {
+    const re1 = new RegExp('<meta[^>]+' + attr + '=["\']' + name + '["\'][^>]*content=["\']([^"\']+)["\']', 'gi');
+    const re2 = new RegExp('<meta[^>]+content=["\']([^"\']+)["\'][^>]*' + attr + '=["\']' + name + '["\']', 'gi');
+    let m;
+    while ((m = re1.exec(html))) add(m[1]);
+    while ((m = re2.exec(html))) add(m[1]);
+  };
+  metaContent('property', 'og:image:secure_url');
+  metaContent('property', 'og:image');
+  metaContent('name', 'og:image');
+  metaContent('name', 'twitter:image');
+  metaContent('property', 'twitter:image');
+
+  // JSON-LD: {"@type":"Product","image": "..." | ["..."] | {"url":"..."}}
+  const ldRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let ld;
+  while ((ld = ldRe.exec(html))) {
+    try {
+      const walk = node => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) { node.forEach(walk); return; }
+        const type = [].concat(node['@type'] || []).join(',');
+        if (/Product/i.test(type) && node.image) {
+          [].concat(node.image).forEach(img => add(typeof img === 'string' ? img : (img && (img.url || img.contentUrl))));
+        }
+        if (node['@graph']) walk(node['@graph']);
+      };
+      walk(JSON.parse(ld[1].trim()));
+    } catch (e) { /* битый JSON-LD — пропускаем */ }
+  }
+
+  let m;
+  const linkRe = /<link[^>]+rel=["']image_src["'][^>]*href=["']([^"']+)["']/gi;
+  while ((m = linkRe.exec(html))) add(m[1]);
+  const itemRe = /<(?:img|meta|link)[^>]+itemprop=["']image["'][^>]*(?:src|content|href)=["']([^"']+)["']/gi;
+  while ((m = itemRe.exec(html))) add(m[1]);
+
+  // Логотипы и заглушки — в конец списка
+  const bad = /logo|placeholder|no[-_]?image|noimage|sprite|favicon|icon/i;
+  return out.filter(u => !bad.test(u)).concat(out.filter(u => bad.test(u))).slice(0, 6);
+}
+
+function absoluteUrl_(u, base) {
+  if (/^https?:\/\//i.test(u)) return u;
+  const origin = (String(base).match(/^(https?:\/\/[^\/?#]+)/i) || [])[1];
+  if (!origin) return '';
+  if (u.indexOf('//') === 0) return origin.split(':')[0] + ':' + u;
+  if (u.charAt(0) === '/') return origin + u;
+  const dir = String(base).replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+  return dir + u;
+}
+
+/**
+ * Проверяет кандидатов: ответ 200, тип image/*, размер не меньше 5 КБ
+ * (меньше — обычно иконка или заглушка). Возвращает первую рабочую ссылку или ''.
+ */
+function pickWorkingPhoto_(candidates) {
+  for (const u of candidates || []) {
+    try {
+      const r = UrlFetchApp.fetch(u, {
+        muteHttpExceptions: true, followRedirects: true,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GoogleDocs; apps-spreadsheets)' },
+      });
+      if (r.getResponseCode() !== 200) continue;
+      const type = String(r.getHeaders()['Content-Type'] || r.getHeaders()['content-type'] || '');
+      if (!/^image\//i.test(type) || /svg/i.test(type)) continue;
+      if (r.getContent().length < 5000) continue;
+      return u;
+    } catch (e) { /* следующий кандидат */ }
+  }
+  return '';
+}
+
+/**
+ * Разделитель аргументов формул зависит от локали таблицы:
+ * там, где дробная часть пишется через запятую (ru и др.), аргументы делятся «;».
+ * setFormula принимает формулу в синтаксисе локали — иначе #ERROR!.
+ */
+let formulaSep_ = null;
+function fsep_() {
+  if (formulaSep_) return formulaSep_;
+  let sep = ';';
+  try {
+    const loc = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetLocale().replace('_', '-');
+    sep = (1.5).toLocaleString(loc).indexOf(',') !== -1 ? ';' : ',';
+  } catch (e) { /* по умолчанию «;» — таблица русская */ }
+  formulaSep_ = sep;
+  return sep;
+}
+/** Подставляет разделитель локали вместо «§» в шаблоне формулы */
+function withSep_(tpl) { return tpl.replace(/§/g, fsep_()); }
+
+/** Формула превью в библиотеке: =IMAGE(<ссылка на фото>) */
+function libPhotoFormula_(row) {
+  const urlCol = colLetter_(LIB.PHOTO_URL + 1);
+  return withSep_(`=IF(${urlCol}${row}=""§""§IMAGE(${urlCol}${row}))`);
+}
+
+/**
+ * Формула фото в «Оборудование»: ищет модель из столбца «Название» в библиотеке
+ * и показывает её фото. Работает и для «Тип • Модель», и для просто «Модель».
+ */
+function eqPhotoFormula_(row) {
+  const lib  = `'${LIBRARY_SHEET}'`;
+  const nm   = colLetter_(EQ.NAME) + row;
+  const prod = colLetter_(LIB.PRODUCER + 1);
+  const url  = colLetter_(LIB.PHOTO_URL + 1);
+  const s    = LIB.DATA_START;
+  const key  = `TRIM(IFERROR(REGEXEXTRACT(${nm}§" • (.+)$")§${nm}))`;
+  return withSep_(`=IF(${nm}=""§""§LET(u§IFNA(XLOOKUP(${key}§ARRAYFORMULA(TRIM(${lib}!$${prod}$${s}:$${prod}$2000))§` +
+         `${lib}!$${url}$${s}:$${url}$2000)§"")§IF(u=""§""§IMAGE(u))))`);
+}
+
+/** Ставит формулу фото в строку «Оборудование», если столбец есть и ячейка пустая */
+function ensureEqPhotoFormula_(sheet, row) {
+  if (!EQ.PHOTO || LIB.PHOTO_URL === undefined) return;
+  const cell = sheet.getRange(row, EQ.PHOTO);
+  if (!cell.getFormula()) cell.setFormula(eqPhotoFormula_(row));
+}
+
+/**
+ * Записывает распознанную позицию в строку библиотеки — каждое поле в свой столбец
+ * по заголовку, ссылку на товар — в «Название», фото — в «Ссылка на фото».
+ */
+function writeLibraryRow_(sheet, row, data, pageUrl) {
+  const set = (key, value) => {
+    if (LIB[key] === undefined) return;
+    sheet.getRange(row, LIB[key] + 1).setValue(value === undefined || value === null ? '' : value);
+  };
+  set('NAME',       data.name       || '');
+  set('DIMENSIONS', data.dimensions || '');
+  set('KW',         data.kw         || '');
+  set('WATER',      data.water      || '');
+  set('PRICE',      data.price      || '');
+  set('CATEGORY',   data.category   || '');
+
+  const richText = SpreadsheetApp.newRichTextValue()
+    .setText(data.producer)
+    .setLinkUrl(pageUrl)
+    .build();
+  sheet.getRange(row, LIB.PRODUCER + 1).setRichTextValue(richText);
+
+  if (LIB.PHOTO_URL !== undefined && data.photo) {
+    sheet.getRange(row, LIB.PHOTO_URL + 1).setValue(data.photo);
+  }
+  if (LIB.PHOTO !== undefined && LIB.PHOTO_URL !== undefined) {
+    sheet.getRange(row, LIB.PHOTO + 1).setFormula(libPhotoFormula_(row));
+  }
+  CacheService.getScriptCache().remove(LIB_CACHE_KEY);
+}
+
+/**
+ * Меню «🖼 Подтянуть фото по ссылкам»: для позиций библиотеки без фото открывает
+ * страницу товара (ссылка в «Название») и берёт главное фото. Без OpenAI.
+ * За один запуск — до ~5 минут; если позиций много, меню запускают ещё раз.
+ */
+function fillMissingPhotos() {
+  const ss    = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(LIBRARY_SHEET);
+  const ui    = SpreadsheetApp.getUi();
+  if (!sheet) { ui.alert('Вкладка библиотеки не найдена'); return; }
+  if (LIB.PHOTO_URL === undefined) {
+    ui.alert('В библиотеке нет столбца «Ссылка на фото» — добавьте его в первой строке.');
+    return;
+  }
+  const start   = libDataStart_();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < start) { ui.alert('Библиотека пуста'); return; }
+
+  const n      = lastRow - start + 1;
+  const prodRt = sheet.getRange(start, LIB.PRODUCER + 1, n, 1).getRichTextValues();
+  const photos = sheet.getRange(start, LIB.PHOTO_URL + 1, n, 1).getValues();
+
+  const t0 = Date.now();
+  let found = 0, failed = 0, left = 0;
+  for (let i = 0; i < n; i++) {
+    if (String(photos[i][0] || '').trim()) continue;
+    const rt  = prodRt[i][0];
+    const url = rt && rt.getLinkUrl();
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (Date.now() - t0 > 5 * 60 * 1000) { left++; continue; }
+    const row = start + i;
+    try {
+      const resp = UrlFetchApp.fetch(url, {
+        muteHttpExceptions: true, followRedirects: true,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+          'Accept-Language': 'ru-RU,ru;q=0.9',
+        },
+      });
+      const photo = resp.getResponseCode() === 200
+        ? pickWorkingPhoto_(extractPhotoCandidates_(resp.getContentText('UTF-8'), url)) : '';
+      if (photo) {
+        sheet.getRange(row, LIB.PHOTO_URL + 1).setValue(photo);
+        if (LIB.PHOTO !== undefined) sheet.getRange(row, LIB.PHOTO + 1).setFormula(libPhotoFormula_(row));
+        found++;
+      } else {
+        failed++;
+      }
+    } catch (e) { failed++; }
+  }
+  CacheService.getScriptCache().remove(LIB_CACHE_KEY);
+  ui.alert(`🖼 Фото: найдено ${found}, не найдено ${failed}` +
+    (left ? `\nНе успел обработать ${left} — запустите меню ещё раз.` : '') +
+    '\n\nПозиции без ссылки на товар пропущены: фото для них вставьте в «Ссылка на фото» вручную.');
 }
 
 /**
@@ -387,9 +694,8 @@ function importFromUrlMenu() {
   const sheet = ss.getSheetByName(LIBRARY_SHEET);
   if (!sheet) { ui.alert('❌ Вкладка библиотеки не найдена'); return; }
 
-  // Находим первую пустую строку в библиотеке
-  const lastRow  = sheet.getLastRow();
-  const insertAt = Math.max(lastRow + 1, LIB_DATA_START);
+  // Первая строка после последней заполненной позиции (по столбцу «Название»)
+  const insertAt = firstFreeLibraryRow_(sheet);
 
   ss.toast('⏳ Загружаю страницу и распознаю оборудование…', 'Импорт URL', 60);
 
@@ -400,28 +706,25 @@ function importFromUrlMenu() {
       return;
     }
 
-    sheet.getRange(insertAt, 1, 1, 7).setValues([[
-      data.name       || '',   // A
-      data.producer   || '',   // B
-      data.dimensions || '',   // C
-      data.kw         || '',   // D
-      data.water      || '',   // E
-      data.price      || '',   // F
-      data.category   || '',   // G
-    ]]);
+    writeLibraryRow_(sheet, insertAt, data, url);
 
-    const richText = SpreadsheetApp.newRichTextValue()
-      .setText(data.producer)
-      .setLinkUrl(url)
-      .build();
-    sheet.getRange(insertAt, 2).setRichTextValue(richText);
-
-    CacheService.getScriptCache().remove('LIBRARY_DATA');
-
-    ui.alert(`✅ Добавлено в строку ${insertAt}:\n${data.name} — ${data.producer}\nКатегория: ${data.category}`);
+    ui.alert(`✅ Добавлено в строку ${insertAt}:\n${data.name} — ${data.producer}\nКатегория: ${data.category}\n` +
+      (data.photo ? 'Фото: найдено' : 'Фото: не найдено — вставьте ссылку в «Ссылка на фото» вручную'));
   } catch (err) {
     ui.alert('❌ Ошибка: ' + err.message);
   }
+}
+
+/** Первая свободная строка библиотеки: после последней непустой ячейки «Название» */
+function firstFreeLibraryRow_(sheet) {
+  const start = libDataStart_();
+  const last  = sheet.getLastRow();
+  if (last < start) return start;
+  const vals = sheet.getRange(start, LIB.PRODUCER + 1, last - start + 1, 1).getValues();
+  for (let i = vals.length - 1; i >= 0; i--) {
+    if (String(vals[i][0] || '').trim()) return start + i + 1;
+  }
+  return start;
 }
 
 /** Сохраняет OpenAI API ключ в Script Properties */
@@ -446,23 +749,28 @@ function setOpenAIKey() {
 // Работа с библиотекой
 // ──────────────────────────────────────────
 
-/** Возвращает все строки данных библиотеки (начиная с LIB_DATA_START) */
+/** Возвращает все строки данных библиотеки (начиная с libDataStart_()) */
 function getLibraryData_() {
   // #5: кэшируем на 10 минут — избегаем лишних запросов к Sheets
+  // Кэш привязан к расположению столбцов: переставили столбцы — кэш не подходит
+  const sig    = JSON.stringify(cols_().lib);
   const cache  = CacheService.getScriptCache();
-  const cached = cache.get('LIBRARY_DATA');
+  const cached = cache.get(LIB_CACHE_KEY);
   if (cached) {
-    try { return JSON.parse(cached); } catch(e) {}
+    try {
+      const c = JSON.parse(cached);
+      if (c && c.sig === sig) return c.data;
+    } catch(e) {}
   }
   const ss  = SpreadsheetApp.getActiveSpreadsheet();
   const lib = ss.getSheetByName(LIBRARY_SHEET);
   if (!lib) return [];
   const lastRow = lib.getLastRow();
-  if (lastRow < LIB_DATA_START) return [];
+  if (lastRow < libDataStart_()) return [];
   const data = lib
-    .getRange(LIB_DATA_START, 1, lastRow - LIB_DATA_START + 1, 7)
+    .getRange(libDataStart_(), 1, lastRow - libDataStart_() + 1, lib.getLastColumn())
     .getValues();
-  try { cache.put('LIBRARY_DATA', JSON.stringify(data), 600); } catch(e) {}
+  try { cache.put(LIB_CACHE_KEY, JSON.stringify({ sig: sig, data: data }), 600); } catch(e) {}
   return data;
 }
 
@@ -475,16 +783,16 @@ function getLibraryRichText_(producerName) {
   const lib = ss.getSheetByName(LIBRARY_SHEET);
   if (!lib) return null;
   const lastRow = lib.getLastRow();
-  if (lastRow < LIB_DATA_START) return null;
+  if (lastRow < libDataStart_()) return null;
   const norm   = s => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
   // Поддержка составной строки «Название • Производитель»
   const sepIdx = producerName.indexOf(' • ');
   const searchName = sepIdx !== -1 ? producerName.slice(sepIdx + 3).trim() : producerName;
   const target = norm(searchName);
-  const values = lib.getRange(LIB_DATA_START, LIB.PRODUCER + 1, lastRow - LIB_DATA_START + 1, 1).getValues();
+  const values = lib.getRange(libDataStart_(), LIB.PRODUCER + 1, lastRow - libDataStart_() + 1, 1).getValues();
   for (let i = 0; i < values.length; i++) {
     if (norm(values[i][0]) === target) {
-      return lib.getRange(LIB_DATA_START + i, LIB.PRODUCER + 1).getRichTextValue();
+      return lib.getRange(libDataStart_() + i, LIB.PRODUCER + 1).getRichTextValue();
     }
   }
   return null;
@@ -557,31 +865,33 @@ function parsePrice_(raw) {
 function fillRow_(sheet, row, libRow) {
   const kw = String(libRow[LIB.KW] || '').trim();
 
-  // #4: batch — EQ.DIMENSIONS(5)→KW(6)→WATER(7)→PRICE(8), C(EQ.NAME) заполняет пользователь
-  sheet.getRange(row, EQ.DIMENSIONS, 1, 4).setValues([[
-    libRow[LIB.DIMENSIONS] || '',
-    kw,
-    libRow[LIB.WATER]      || '',
-    parsePrice_(libRow[LIB.PRICE]),
-  ]]);
+  // Каждое поле — в свой столбец по заголовку (столбцы могут стоять в любом порядке)
+  sheet.getRange(row, EQ.DIMENSIONS).setValue(libRow[LIB.DIMENSIONS] || '');
+  // кВт — текстом, как в библиотеке: у столбца может стоять формат даты, и «3,3» превращалось в 3 марта
+  sheet.getRange(row, EQ.KW).setNumberFormat('@').setValue(kw);
+  sheet.getRange(row, EQ.WATER).setValue(libRow[LIB.WATER] || '');
+  sheet.getRange(row, EQ.PRICE).setValue(parsePrice_(libRow[LIB.PRICE]));
 
-  // #6: автоформула суммы в I, если ячейка пустая
+  // #6: автоформула суммы = Количество × Цена, если ячейка пустая
   const totalCell = sheet.getRange(row, EQ.TOTAL);
   if (!totalCell.getFormula() && !totalCell.getValue()) {
-    totalCell.setFormula(`=D${row}*H${row}`);
+    totalCell.setFormula(`=${colLetter_(EQ.QTY)}${row}*${colLetter_(EQ.PRICE)}${row}`);
   }
+
+  // Фото подтягивается формулой по модели — ставим её, если в строке её нет
+  ensureEqPhotoFormula_(sheet, row);
 }
 
 /** Очищает авто-заполненные поля C и E..I при сбросе строки. D (количество) не трогаем. */
 function clearAutoFilledCells(sheet, row) {
-  sheet.getRange(row, EQ.NAME, 1, 1).clearContent();                                    // C
-  sheet.getRange(row, EQ.DIMENSIONS, 1, EQ.TOTAL - EQ.DIMENSIONS + 1).clearContent();  // E,F,G,H,I
-  sheet.getRange(row, EQ.NAME, 1, 6).setBackground(null);                               // сброс фона C-H
+  // Модель и авто-поля; Количество и формулу Фото не трогаем
+  sheet.getRangeList(eqCellsA1_(sheet, row, ['NAME'].concat(EQ_AUTO_KEYS))).clearContent();
+  sheet.getRangeList(eqCellsA1_(sheet, row, EQ_HIGHLIGHT_KEYS)).setBackground(null);
 }
 
 /** Подсветка зелёным — визуальная обратная связь. Сбрасывается при следующем onOpen. */
 function flashGreen_(sheet, row) {
-  sheet.getRange(row, EQ.NAME, 1, 6).setBackground('#c8e6c9');
+  sheet.getRangeList(eqCellsA1_(sheet, row, EQ_HIGHLIGHT_KEYS)).setBackground('#c8e6c9');
   // #1: запоминаем строку — сбросим фон при следующем открытии таблицы
   const props    = PropertiesService.getScriptProperties();
   const existing = props.getProperty('GREEN_ROWS') || '';
@@ -599,26 +909,21 @@ function sanitizeEquipmentSheet_() {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return;
 
-  // Читаем B..I за один запрос
-  const numCols = EQ.TOTAL - EQ.CATEGORY + 1;  // 8 столбцов: B,C,D,E,F,G,H,I
-  const vals    = sheet.getRange(2, EQ.CATEGORY, lastRow - 1, numCols).getValues();
+  // Читаем всю ширину листа за один запрос
+  const vals = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  const residueKeys = ['NAME', 'QTY'].concat(EQ_AUTO_KEYS);  // Фото (формула) не считаем
 
   const rowsToClear = [];
   for (let i = 0; i < vals.length; i++) {
-    const cat = String(vals[i][0] || '').trim();  // B
+    const cat = String(vals[i][EQ.CATEGORY - 1] || '').trim();
     if (cat) continue;                             // категория есть — строка ок
-    // B пустая — проверяем C..I (индексы 1..7 в строке)
-    const hasResidue = vals[i].slice(1).some(v => String(v || '').trim() !== '');
+    const hasResidue = residueKeys.some(k => EQ[k] && String(vals[i][EQ[k] - 1] || '').trim() !== '');
     if (hasResidue) rowsToClear.push(i + 2);
   }
 
   if (rowsToClear.length === 0) return;
 
-  for (const row of rowsToClear) {
-    sheet.getRange(row, EQ.NAME, 1, 1).clearContent();                                    // C
-    sheet.getRange(row, EQ.DIMENSIONS, 1, EQ.TOTAL - EQ.DIMENSIONS + 1).clearContent();  // E,F,G,H,I
-    sheet.getRange(row, EQ.NAME, 1, 6).setBackground(null);                               // сброс фона C-H
-  }
+  for (const row of rowsToClear) clearAutoFilledCells(sheet, row);
 }
 
 /** Сбрасывает зелёный фон со всех запомненных строк (#1) — batch по листу */
@@ -641,8 +946,9 @@ function resetGreenHighlights_() {
     const s = ss.getSheetByName(sheetName);
     if (!s) continue;
     // Сбрасываем все строки одним batch-запросом через RangeList
-    const ranges = rows.map(r => s.getRange(r, EQ.NAME, 1, 6));
-    s.getRangeList(ranges.map(r => r.getA1Notation())).setBackground(null);
+    const a1 = [];
+    rows.forEach(r => eqCellsA1_(s, r, EQ_HIGHLIGHT_KEYS).forEach(x => a1.push(x)));
+    if (a1.length) s.getRangeList(a1).setBackground(null);
   }
   props.deleteProperty('GREEN_ROWS');
 }
@@ -692,6 +998,7 @@ function getEquipmentByCategory(category) {
       water:      String(row[LIB.WATER]      || '').trim(),
       price:      parsePrice_(row[LIB.PRICE]),  // #10: число вместо строки
       category:   cat,
+      photo:      LIB.PHOTO_URL !== undefined ? String(row[LIB.PHOTO_URL] || '').trim() : '',
     });
   }
   return result;
@@ -702,12 +1009,12 @@ function getEquipmentRows() {
   const ss    = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(EQUIPMENT_SHEET);
   const last  = Math.max(sheet.getLastRow(), 25);
-  const values = sheet.getRange(2, EQ.NUMBER, last - 1, 3).getValues();  // A, B, C
+  const values = sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getValues();
   const rows = [];
   let firstEmptyAdded = false;
   for (let i = 0; i < values.length; i++) {
-    const num  = String(values[i][0] || '').trim();
-    const name = String(values[i][2] || '').trim();  // C = модель
+    const num  = String(values[i][EQ.NUMBER - 1] || '').trim();
+    const name = String(values[i][EQ.NAME - 1]   || '').trim();  // модель
     if (name && name !== 'ИТОГО') {
       // Заполненная строка — всегда показываем
       rows.push({ row: i + 2, num: num || '—', name: name });
@@ -774,7 +1081,7 @@ function refreshDropdowns() {
   }
 
   const catList = Array.from(cats).sort();  // #3: алфавитный порядок
-  CacheService.getScriptCache().remove('LIBRARY_DATA');  // #5: сброс кэша
+  CacheService.getScriptCache().remove(LIB_CACHE_KEY);  // #5: сброс кэша
 
   const ss    = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(EQUIPMENT_SHEET);
@@ -918,13 +1225,14 @@ function updateTotalsRow() {
   const allB = sheet.getRange(2, EQ.NAME, lastRow - 1, 1).getValues();
   for (let i = 0; i < allB.length; i++) {
     if (String(allB[i][0]).trim() === 'ИТОГО') {
-      sheet.getRange(i + 2, 1, 1, 10).clearContent();
+      sheet.getRangeList([sheet.getRange(i + 2, EQ.NAME).getA1Notation(),
+                          sheet.getRange(i + 2, EQ.TOTAL).getA1Notation()]).clearContent();
     }
   }
 
   sheet.getRange(totRow, EQ.NAME).setValue('ИТОГО').setFontWeight('bold');
   sheet.getRange(totRow, EQ.TOTAL)
-       .setFormula(`=SUM(I2:I${dataEnd})`)
+       .setFormula(`=SUM(${colLetter_(EQ.TOTAL)}2:${colLetter_(EQ.TOTAL)}${dataEnd})`)
        .setFontWeight('bold');
 
   SpreadsheetApp.getUi().alert(`✅ Итого обновлено (строки 2–${dataEnd})`);
@@ -970,11 +1278,11 @@ function refreshPricesFromUrls() {
   if (!sheet) { ui.alert('Вкладка библиотеки не найдена'); return; }
 
   const lastRow = sheet.getLastRow();
-  if (lastRow < LIB_DATA_START) { ui.alert('Библиотека пуста'); return; }
+  if (lastRow < libDataStart_()) { ui.alert('Библиотека пуста'); return; }
 
   // Собираем строки с гиперссылками в столбце B
   const queue = [];
-  for (let row = LIB_DATA_START; row <= lastRow; row++) {
+  for (let row = libDataStart_(); row <= lastRow; row++) {
     const rt = sheet.getRange(row, LIB.PRODUCER + 1).getRichTextValue();
     if (rt) {
       const url = rt.getLinkUrl();
@@ -1056,7 +1364,7 @@ function processPriceRefreshQueue_() {
       const oldRaw   = sheet.getRange(task.row, LIB.PRICE + 1).getValue();
       const oldPrice = parseFloat(String(oldRaw).replace(/[\s\u00a0]/g, '').replace(',', '.')) || 0;
       sheet.getRange(task.row, LIB.PRICE + 1).setValue(newPrice);
-      CacheService.getScriptCache().remove('LIBRARY_DATA');
+      CacheService.getScriptCache().remove(LIB_CACHE_KEY);
 
       // Логируем если цена изменилась
       if (oldPrice && Math.abs(newPrice - oldPrice) > 0.01) {
@@ -1167,17 +1475,27 @@ function sortLibrary_(col, ascending, label) {
     return;
   }
   const lastRow = sheet.getLastRow();
-  if (lastRow < LIB_DATA_START) {
+  if (lastRow < libDataStart_()) {
     SpreadsheetApp.getUi().alert('Библиотека пуста');
     return;
   }
   // Сортируем только строки с данными, не трогая заголовок
+  // Сортируем всю ширину строки, чтобы фото и ссылки ехали вместе с моделью
+  const start = libDataStart_();
+  const n     = lastRow - start + 1;
   sheet
-    .getRange(LIB_DATA_START, 1, lastRow - LIB_DATA_START + 1, 7)
+    .getRange(start, 1, n, sheet.getLastColumn())
     .sort({ column: col, ascending: ascending });
 
+  // Формулы превью ссылаются на свою строку — пересобираем после сортировки
+  if (LIB.PHOTO !== undefined && LIB.PHOTO_URL !== undefined) {
+    const f = [];
+    for (let r = start; r <= lastRow; r++) f.push([libPhotoFormula_(r)]);
+    sheet.getRange(start, LIB.PHOTO + 1, n, 1).setFormulas(f);
+  }
+
   // Сбрасываем кэш — данные изменились
-  CacheService.getScriptCache().remove('LIBRARY_DATA');
+  CacheService.getScriptCache().remove(LIB_CACHE_KEY);
 
   SpreadsheetApp.getActiveSpreadsheet()
     .toast(`✅ Библиотека отсортирована: ${label}`, 'Сортировка', 4);
@@ -1201,18 +1519,19 @@ function showHelp() {
     '─── ДОБАВЛЕНИЕ ОБОРУДОВАНИЯ ───\n\n' +
 
     '1. Вручную через таблицу:\n' +
-    '   • В столбце B выберите категорию →\n' +
-    '   • В столбце C появится список моделей →\n' +
-    '   • Выберите модель — поля E,F,G,H заполнятся сами\n\n' +
+    '   • В «Категория» выберите раздел →\n' +
+    '   • В «Название» появится список моделей →\n' +
+    '   • Выберите модель — размеры, кВт, вода, цена\n' +
+    '     и фото заполнятся сами\n\n' +
 
     '2. Через боковую панель:\n' +
     '   • Меню → «➕ Добавить из библиотеки»\n' +
     '   • Выберите категорию, модель, строку → «Добавить»\n\n' +
 
     '3. Импорт по URL (автоматически через GPT):\n' +
-    '   • Вставьте ссылку на товар в столбец B библиотеки\n' +
+    '   • Вставьте ссылку на товар в «Название» библиотеки\n' +
     '   • Или: Меню → «🔗 Импортировать из URL»\n' +
-    '   • Характеристики и цена заполнятся автоматически\n\n' +
+    '   • Характеристики, цена и фото заполнятся сами\n\n' +
 
     '─── ОБСЛУЖИВАНИЕ ───\n\n' +
 
@@ -1224,11 +1543,15 @@ function showHelp() {
     '   и обновляет изменившиеся цены. Изменения\n' +
     '   фиксируются в «Лог изменений»\n\n' +
 
+    '🖼 Подтянуть фото по ссылкам\n' +
+    '   Для позиций библиотеки без фото открывает\n' +
+    '   страницу товара и берёт главное фото\n\n' +
+
     '🔢 Обновить итоги\n' +
-    '   Добавляет/пересчитывает строку ИТОГО (столбец I)\n\n' +
+    '   Добавляет/пересчитывает строку ИТОГО (столбец «Сумма»)\n\n' +
 
     '🗑 Очистить строку\n' +
-    '   Удаляет данные выделенной строки (A и D не трогает)\n\n' +
+    '   Удаляет данные выделенной строки (номер и количество не трогает)\n\n' +
 
     '🧹 Санировать таблицу\n' +
     '   Убирает «мусорные» данные в строках без категории\n\n' +
@@ -1245,9 +1568,11 @@ function showHelp() {
     '   при попытке редактировать библиотеку вручную\n\n' +
 
     '─── СТРУКТУРА ТАБЛИЦЫ ───\n\n' +
-    'A — Номер на плане   B — Категория\n' +
-    'C — Модель           D — Количество (вручную)\n' +
-    'E — Размеры          F — кВт\n' +
-    'G — Вода             H — Цена   I — Сумма (D×H)'
+    'Столбцы скрипт находит по заголовкам в первой строке,\n' +
+    'поэтому их можно переставлять. Не меняйте текст заголовков:\n' +
+    'Оборудование — Номер на плане, Категория, Фото, Название,\n' +
+    'Количество, Размеры, кВт, Подключение к воде, Цена, Сумма.\n' +
+    'Библиотека — Тип, Название, ШхГхВ, кВт, Подлючение к воде,\n' +
+    'Цена, Категория, Ссылка на фото, Фото.'
   );
 }
