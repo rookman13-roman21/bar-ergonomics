@@ -189,15 +189,25 @@ function onOpen() {
 // Автозаполнение при редактировании (onEdit)
 // ──────────────────────────────────────────
 
+/**
+ * onEdit вызывается двумя путями: простым триггером (всегда, без прав на UrlFetch и триггеры)
+ * и устанавливаемым (если запускали «Установить триггер»; у события есть triggerUid).
+ * Чтобы одна правка не обрабатывалась дважды, работа поделена:
+ *  - простой вызов — «Оборудование» и сброс кэша библиотеки;
+ *  - устанавливаемый — только постановка URL из библиотеки в очередь импорта.
+ */
 function onEdit(e) {
   const sheet = e.source.getActiveSheet();
+  const installable = !!(e && e.triggerUid);
 
-  // ── Импорт из URL в библиотеке ──
+  // ── Библиотека: сброс кэша (простой вызов) и импорт URL (устанавливаемый) ──
   if (sheet.getName() === LIBRARY_SHEET) {
-    handleLibraryUrlInput_(sheet, e);
+    if (installable) handleLibraryUrlInput_(sheet, e);
+    else CacheService.getScriptCache().remove(LIB_CACHE_KEY);
     return;
   }
 
+  if (installable) return;  // «Оборудование» обрабатывает простой вызов
   if (sheet.getName() !== EQUIPMENT_SHEET) return;
 
   const col = e.range.getColumn();
@@ -334,10 +344,17 @@ function processQueuedUrl_() {
     props__.deleteProperty('URL_QUEUE');
   }
 
-  const { url, row, sheetName } = task;
+  const { url, sheetName } = task;
   const ss    = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(sheetName);
   if (!sheet) return;
+
+  // Строку могли сдвинуть (сортировка, вставка строк) — ищем ячейку, где лежит этот URL
+  const row = findLibraryRow_(sheet, task.row, r => String(r.value).trim() === url);
+  if (!row) {
+    ss.toast('⚠️ Ссылка уже не на своём месте — импорт пропущен. Вставьте её ещё раз.', 'Импорт URL', 10);
+    return;
+  }
 
   ss.toast('⏳ Загружаю страницу и распознаю оборудование…', 'Импорт URL', 60);
 
@@ -348,7 +365,18 @@ function processQueuedUrl_() {
       return;
     }
 
-    writeLibraryRow_(sheet, row, data, url);
+    // Пока шла загрузка, строки могли сдвинуть — ищем ещё раз и пишем под блокировкой
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    let target;
+    try {
+      target = findLibraryRow_(sheet, row, r => String(r.value).trim() === url);
+      if (target) writeLibraryRow_(sheet, target, data, url);
+    } finally { lock.releaseLock(); }
+    if (!target) {
+      ss.toast('⚠️ Ссылка уже не на своём месте — импорт пропущен. Вставьте её ещё раз.', 'Импорт URL', 10);
+      return;
+    }
 
     ss.toast(`✅ Добавлено: ${data.name} — ${data.producer}` +
       (data.photo ? ' (с фото)' : ' (фото не найдено)'), 'Готово', 6);
@@ -633,6 +661,14 @@ function fillMissingPhotos() {
   const lastRow = sheet.getLastRow();
   if (lastRow < start) { ui.alert('Библиотека пуста'); return; }
 
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) { ui.alert('⏳ Библиотеку сейчас меняет другая операция. Попробуйте через минуту.'); return; }
+  try {
+    fillMissingPhotosLocked_(sheet, start, lastRow, ui);
+  } finally { lock.releaseLock(); }
+}
+
+function fillMissingPhotosLocked_(sheet, start, lastRow, ui) {
   const n      = lastRow - start + 1;
   const prodRt = sheet.getRange(start, LIB.PRODUCER + 1, n, 1).getRichTextValues();
   const photos = sheet.getRange(start, LIB.PHOTO_URL + 1, n, 1).getValues();
@@ -656,7 +692,9 @@ function fillMissingPhotos() {
       });
       const photo = resp.getResponseCode() === 200
         ? pickWorkingPhoto_(extractPhotoCandidates_(resp.getContentText('UTF-8'), url)) : '';
-      if (photo) {
+      // Проверяем, что в строке всё ещё та же позиция (на случай ручной правки во время загрузки)
+      const stillHere = findLibraryRow_(sheet, row, r => r.link === url) === row;
+      if (photo && stillHere) {
         sheet.getRange(row, LIB.PHOTO_URL + 1).setValue(photo);
         if (LIB.PHOTO !== undefined) sheet.getRange(row, LIB.PHOTO + 1).setFormula(libPhotoFormula_(row));
         found++;
@@ -715,16 +753,59 @@ function importFromUrlMenu() {
   }
 }
 
-/** Первая свободная строка библиотеки: после последней непустой ячейки «Название» */
+/**
+ * Первая свободная строка библиотеки: после последней строки, где заполнена хоть одна ячейка.
+ * Столбец превью «Фото» не считается — в нём формула. Так импорт не перезапишет
+ * недозаполненную позицию (тип и цена есть, модели ещё нет).
+ */
 function firstFreeLibraryRow_(sheet) {
   const start = libDataStart_();
   const last  = sheet.getLastRow();
   if (last < start) return start;
-  const vals = sheet.getRange(start, LIB.PRODUCER + 1, last - start + 1, 1).getValues();
+  const vals = sheet.getRange(start, 1, last - start + 1, sheet.getLastColumn()).getValues();
   for (let i = vals.length - 1; i >= 0; i--) {
-    if (String(vals[i][0] || '').trim()) return start + i + 1;
+    const busy = vals[i].some((v, j) => j !== LIB.PHOTO && String(v === null ? '' : v).trim() !== '');
+    if (busy) return start + i + 1;
   }
   return start;
+}
+
+/**
+ * Находит строку библиотеки, где ячейка «Название» отвечает признаку.
+ * Сначала проверяет запомненную строку, иначе ищет по всему столбцу.
+ * Признак получает { value, link }. Совпадений нет или больше одного — null.
+ */
+function findLibraryRow_(sheet, hintRow, pred) {
+  const start = libDataStart_();
+  const last  = sheet.getLastRow();
+  if (last < start) return null;
+  const col   = LIB.PRODUCER + 1;
+  const cell  = r => {
+    const rng = sheet.getRange(r, col);
+    const rt  = rng.getRichTextValue();
+    return { value: rng.getValue(), link: rt ? rt.getLinkUrl() : null };
+  };
+  if (hintRow >= start && hintRow <= last && pred(cell(hintRow))) return hintRow;
+  const n    = last - start + 1;
+  const vals = sheet.getRange(start, col, n, 1).getValues();
+  const rts  = sheet.getRange(start, col, n, 1).getRichTextValues();
+  const hits = [];
+  for (let i = 0; i < n; i++) {
+    const rt = rts[i][0];
+    if (pred({ value: vals[i][0], link: rt ? rt.getLinkUrl() : null })) hits.push(start + i);
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** Есть ли незавершённые фоновые задания, которые помнят номера строк библиотеки */
+function libraryQueuesBusy_() {
+  const props = PropertiesService.getScriptProperties();
+  const busy = key => {
+    const raw = props.getProperty(key);
+    if (!raw) return false;
+    try { return JSON.parse(raw).length > 0; } catch (e) { return false; }
+  };
+  return busy('URL_QUEUE') || busy('PRICE_REFRESH_QUEUE');
 }
 
 /** Сохраняет OpenAI API ключ в Script Properties */
@@ -917,6 +998,7 @@ function sanitizeEquipmentSheet_() {
   for (let i = 0; i < vals.length; i++) {
     const cat = String(vals[i][EQ.CATEGORY - 1] || '').trim();
     if (cat) continue;                             // категория есть — строка ок
+    if (String(vals[i][EQ.NAME - 1] || '').trim() === 'ИТОГО') continue;  // строка итога — не мусор
     const hasResidue = residueKeys.some(k => EQ[k] && String(vals[i][EQ[k] - 1] || '').trim() !== '');
     if (hasResidue) rowsToClear.push(i + 2);
   }
@@ -1361,9 +1443,20 @@ function processPriceRefreshQueue_() {
   try {
     const newPrice = fetchPriceFromUrl_(task.url);
     if (newPrice !== null) {
-      const oldRaw   = sheet.getRange(task.row, LIB.PRICE + 1).getValue();
+      // Строки могли сдвинуть сортировкой — пишем только в позицию с той же ссылкой
+      const lock = LockService.getScriptLock();
+      lock.waitLock(30000);
+      let row, oldRaw;
+      try {
+        row = findLibraryRow_(sheet, task.row, r => r.link === task.url);
+        if (row) {
+          oldRaw = sheet.getRange(row, LIB.PRICE + 1).getValue();
+          sheet.getRange(row, LIB.PRICE + 1).setValue(newPrice);
+        }
+      } finally { lock.releaseLock(); }
+      if (!row) throw new Error('позиция с этой ссылкой не найдена — цена не записана');
+      task.row = row;
       const oldPrice = parseFloat(String(oldRaw).replace(/[\s\u00a0]/g, '').replace(',', '.')) || 0;
-      sheet.getRange(task.row, LIB.PRICE + 1).setValue(newPrice);
       CacheService.getScriptCache().remove(LIB_CACHE_KEY);
 
       // Логируем если цена изменилась
@@ -1479,20 +1572,33 @@ function sortLibrary_(col, ascending, label) {
     SpreadsheetApp.getUi().alert('Библиотека пуста');
     return;
   }
-  // Сортируем только строки с данными, не трогая заголовок
-  // Сортируем всю ширину строки, чтобы фото и ссылки ехали вместе с моделью
-  const start = libDataStart_();
-  const n     = lastRow - start + 1;
-  sheet
-    .getRange(start, 1, n, sheet.getLastColumn())
-    .sort({ column: col, ascending: ascending });
-
-  // Формулы превью ссылаются на свою строку — пересобираем после сортировки
-  if (LIB.PHOTO !== undefined && LIB.PHOTO_URL !== undefined) {
-    const f = [];
-    for (let r = start; r <= lastRow; r++) f.push([libPhotoFormula_(r)]);
-    sheet.getRange(start, LIB.PHOTO + 1, n, 1).setFormulas(f);
+  // Фоновые импорт и обновление цен помнят номера строк — во время них не сортируем
+  if (libraryQueuesBusy_()) {
+    SpreadsheetApp.getUi().alert('⏳ Сейчас идёт импорт по ссылке или обновление цен.\n' +
+      'Отсортируйте библиотеку, когда появится сообщение «Готово».');
+    return;
   }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) {
+    SpreadsheetApp.getUi().alert('⏳ Библиотеку сейчас меняет другая операция. Попробуйте через минуту.');
+    return;
+  }
+  try {
+    // Сортируем только строки с данными, не трогая заголовок
+    // Сортируем всю ширину строки, чтобы фото и ссылки ехали вместе с моделью
+    const start = libDataStart_();
+    const n     = lastRow - start + 1;
+    sheet
+      .getRange(start, 1, n, sheet.getLastColumn())
+      .sort({ column: col, ascending: ascending });
+
+    // Формулы превью ссылаются на свою строку — пересобираем после сортировки
+    if (LIB.PHOTO !== undefined && LIB.PHOTO_URL !== undefined) {
+      const f = [];
+      for (let r = start; r <= lastRow; r++) f.push([libPhotoFormula_(r)]);
+      sheet.getRange(start, LIB.PHOTO + 1, n, 1).setFormulas(f);
+    }
+  } finally { lock.releaseLock(); }
 
   // Сбрасываем кэш — данные изменились
   CacheService.getScriptCache().remove(LIB_CACHE_KEY);
