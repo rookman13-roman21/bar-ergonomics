@@ -434,7 +434,10 @@ function fetchEquipmentFromUrl_(url) {
     'Например: Sanremo D8 PRO 2 высокие группы, подсветка групп+Cold Touch",\n' +
     '  "dimensions": "габариты самого прибора без упаковки строго в порядке: Ширина x Глубина x Высота в мм (например: 560x580x430). Если на сайте порядок другой — переставь правильно. Если несколько вариантов — бери рабочие (меньшие) размеры. Или пусто",\n' +
     '  "kw": число_кВт_или_пустая_строка,\n' +
-    '  "water": "да / нет / опционально или пусто",\n' +
+    (waterChoices_().length
+      ? '  "water": "строго одно значение из списка, дословно: ' + waterChoices_().join(' | ') +
+        '. Если по странице нельзя понять — пустая строка",\n'
+      : '  "water": "да / нет / опционально или пусто",\n') +
     '  "price": число_в_рублях_или_пустая_строка,\n' +
     '  "category": "одна из: ' + KNOWN_CATEGORIES.join(' | ') + '"\n' +
     '}\n\nТекст страницы:\n' + pageText;
@@ -616,46 +619,51 @@ function ensureEqPhotoFormula_(sheet, row) {
  * Записывает распознанную позицию в строку библиотеки — каждое поле в свой столбец
  * по заголовку, ссылку на товар — в «Название», фото — в «Ссылка на фото».
  */
+/** Значения выпадающего списка ячейки или null, если списка нет */
+function validationList_(range) {
+  const rule = range.getDataValidation();
+  if (!rule) return null;
+  const C = SpreadsheetApp.DataValidationCriteria;
+  const type = rule.getCriteriaType();
+  let list;
+  if (type === C.VALUE_IN_LIST) list = rule.getCriteriaValues()[0];
+  else if (type === C.VALUE_IN_RANGE) list = [].concat.apply([], rule.getCriteriaValues()[0].getValues());
+  else return null;
+  return { rule, values: list.map(x => String(x)).filter(x => x.trim()) };
+}
+
+/** Сравнение без регистра, лишних пробелов и разницы ё/е */
+function normChoice_(s) {
+  return String(s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Подгоняет значение под выпадающий список ячейки, если он есть.
  * Без этого строгая проверка данных (например, «Подключение к воде») отклоняет запись,
  * а ошибка всплывает только при сбросе изменений — уже после сообщения «Добавлено».
- * Точное совпадение без учёта регистра → смысловое для воды → пусто
- * (или как есть, если список нестрогий).
+ * Принимается только точное совпадение со значением списка (без учёта регистра и ё/е).
+ * Смысл фраз не угадывается: «да, фильтр не нужен» могло бы превратиться в противоположное.
+ * Нет совпадения: строгий список → пусто, нестрогий → значение как есть.
+ * Чтобы OpenAI отвечал значением из списка, список передаётся ему в промпте (waterChoices_).
  */
 function fitToValidation_(range, value) {
   if (value === undefined || value === null || String(value).trim() === '') return '';
-  const rule = range.getDataValidation();
-  if (!rule) return value;
-  const C = SpreadsheetApp.DataValidationCriteria;
-  const type = rule.getCriteriaType();
-  let list;
-  if (type === C.VALUE_IN_LIST) {
-    list = rule.getCriteriaValues()[0];
-  } else if (type === C.VALUE_IN_RANGE) {
-    list = [].concat.apply([], rule.getCriteriaValues()[0].getValues());
-  } else {
-    return value;
-  }
-  list = list.map(x => String(x)).filter(x => x.trim());
-  const v = String(value).trim().toLowerCase();
-  const exact = list.find(x => x.trim().toLowerCase() === v);
+  const dv = validationList_(range);
+  if (!dv) return value;
+  const v = normChoice_(value);
+  const exact = dv.values.find(x => normChoice_(x) === v);
   if (exact) return exact;
-  const pick = re => list.find(x => re.test(x.toLowerCase()));
-  // Отрицание проверяем первым: «нет, подключение не требуется» — это «нет», а не «водопровод».
-  // Явный отказ от воды → «нет»; любое другое отрицание неоднозначно («без фильтра») → пусто.
-  const negation = /(^|[\s,.;:(])(нет|не|без|no|not)(?=[\s,.;:)]|$)/.test(v);
-  let guess;
-  if (negation) {
-    const refusal = /^(нет|no)(?=[\s,.;:]|$)|не\s+(требуется|требует|нужн|нужен|нужно)|без\s+(подключ|воды|водопров)/.test(v);
-    if (refusal) guess = pick(/^нет/);
-  } else if (/фильтр|осмос/.test(v)) {
-    guess = pick(/фильтр/);
-  } else if (/^(да|yes)(?=[\s,.;:]|$)|водопров|обычн|подключ|холодн/.test(v)) {
-    guess = pick(/водопров/);
-  }
-  if (guess) return guess;
-  return rule.getAllowInvalid() ? value : '';
+  return dv.rule.getAllowInvalid() ? value : '';
+}
+
+/** Допустимые значения «Подключение к воде» из выпадающего списка библиотеки, или [] */
+function waterChoices_() {
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LIBRARY_SHEET);
+    if (!sheet || LIB.WATER === undefined) return [];
+    const dv = validationList_(sheet.getRange(libDataStart_(), LIB.WATER + 1));
+    return dv ? dv.values : [];
+  } catch (e) { return []; }
 }
 
 function writeLibraryRow_(sheet, row, data, pageUrl) {

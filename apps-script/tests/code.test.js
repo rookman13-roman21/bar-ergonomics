@@ -317,8 +317,8 @@ function importWithWater(water) {
   return { env, row: g[3] };
 }
 
-test('импорт: «да» в воде подгоняется под список, остальные поля записаны', () => {
-  const { env, row } = importWithWater('да');
+test('импорт: значение воды из списка записывается, остальные поля тоже', () => {
+  const { env, row } = importWithWater('обычная водопроводная');
   assert.strictEqual(row[5].v, 'обычная водопроводная');
   assert.strictEqual(row[2].v, 'Cooleq IC-65');
   assert.strictEqual(row[2].link, 'https://entero.ru/item/93761');
@@ -328,63 +328,65 @@ test('импорт: «да» в воде подгоняется под спис�
   assert.ok(env.alerts.some(a => /Добавлено в строку 4/.test(a)));
 });
 
-test('импорт: непонятное значение воды — ячейка пустая, импорт не падает', () => {
-  const { row } = importWithWater('уточнить у поставщика');
-  assert.strictEqual(row[5].v, '');
-  assert.strictEqual(row[2].v, 'Cooleq IC-65');
-});
-
-test('импорт: «Фильтрованная вода» с другим регистром — точное значение из списка', () => {
-  const { row } = importWithWater('Фильтрованная Вода');
+test('импорт: «Фильтрованная  Вода» с другим регистром и пробелами — точное значение из списка', () => {
+  const { row } = importWithWater('Фильтрованная  Вода');
   assert.strictEqual(row[5].v, 'фильтрованная вода');
 });
 
-test('вода: отрицания не превращаются в подключение (ревью d1ff67e)', () => {
+test('вода: смысл фраз не угадывается — всё, кроме значения списка, пусто (ревью d1ff67e, 3e96ffe)', () => {
   const env = standardEnv();
   const g = env.sheets['Бибилиотека оборудования'].grid;
   g.push(['', '', '', '', '', { v: '', dv: WATER }, '', '', '']);
   env.ctx.__cell = env.sheets['Бибилиотека оборудования'].getRange(4, 6);
   const fit = v => { env.ctx.__v = v; return env.run('fitToValidation_(__cell, __v)'); };
   const cases = {
-    'нет, подключение не требуется': 'нет',
-    'без подключения к водопроводу': 'нет',
-    'нет, фильтр не нужен': 'нет',
-    'подключение не требуется': 'нет',
-    'вода не нужна': 'нет',
-    'без фильтра': '',
-    'фильтрованная, не обязательно': '',
-    'нет': 'нет',
-    'Нет': 'нет',
-    'да': 'обычная водопроводная',
-    'да, к водопроводу': 'обычная водопроводная',
-    'нужен фильтр': 'фильтрованная вода',
-    'обратный осмос': 'фильтрованная вода',
-    'холодная вода': 'обычная водопроводная',
-    'фильтрованная вода': 'фильтрованная вода',
+    'нет': 'нет', 'Нет': 'нет', ' НЕТ ': 'нет',
+    'фильтрованная вода': 'фильтрованная вода', 'обычная  водопроводная': 'обычная водопроводная',
+    'да': '', 'да, фильтр не нужен': '',
+    'подключение к водопроводу обязательно, фильтр не требуется': '',
+    'фильтрованная вода не требуется, обычная водопроводная': '',
+    'нет, подключение не требуется': '', 'без подключения к водопроводу': '',
+    'нет, фильтр не нужен': '', 'без фильтра': '', 'обратный осмос': '',
     'уточнить у поставщика': '',
   };
   for (const [inp, out] of Object.entries(cases)) assert.strictEqual(fit(inp), out, inp);
 });
 
-test('импорт: «нет, подключение не требуется» записывается как «нет»', () => {
-  const { row } = importWithWater('нет, подключение не требуется');
-  assert.strictEqual(row[5].v, 'нет');
-  assert.strictEqual(row[2].v, 'Cooleq IC-65');
+test('вода: без списка в ячейке значение пишется как есть', () => {
+  const env = standardEnv();
+  env.ctx.__cell = env.sheets['Бибилиотека оборудования'].getRange(2, 4);
+  env.ctx.__v = 'да, фильтр не нужен';
+  assert.strictEqual(env.run('fitToValidation_(__cell, __v)'), 'да, фильтр не нужен');
 });
 
-test('автозаполнение «Оборудования»: отрицание из библиотеки переносится как «нет»', () => {
+test('импорт: «да, фильтр не нужен» не превращается в «нет» — ячейка пустая, импорт проходит', () => {
+  const { row, env } = importWithWater('да, фильтр не нужен');
+  assert.strictEqual(row[5].v, '');
+  assert.strictEqual(row[2].v, 'Cooleq IC-65');
+  assert.ok(env.alerts.some(a => /Добавлено/.test(a)));
+});
+
+test('автозаполнение «Оборудования»: фраза не из списка не переносится как «нет»', () => {
   const env = standardEnv();
   const lib = env.sheets['Бибилиотека оборудования'];
-  lib.grid[2][5] = { v: 'без подключения к водопроводу' };
+  lib.grid[2][5] = { v: 'да, фильтр не нужен' };
   const eq = env.sheets['Оборудование'];
   eq.grid[2][7] = { v: '', dv: WATER };
-  env.ctx.__e = { source: { getActiveSheet: () => eq }, range: eq.getRange(3, 4), value: 'Кофемолка • Anfim SP2' };
-  eq.getRange(3, 4).setValue('Кофемолка • Anfim SP2');
   eq.grid[2][1] = { v: 'Кофемолки' };
+  eq.getRange(3, 4).setValue('Кофемолка • Anfim SP2');
+  env.ctx.__e = { source: { getActiveSheet: () => eq }, range: eq.getRange(3, 4), value: 'Кофемолка • Anfim SP2' };
   env.run('onEdit(__e)');
-  assert.strictEqual(eq.grid[2][7].v, 'нет');
+  assert.strictEqual(eq.grid[2][7].v, '');
   assert.strictEqual(eq.grid[2][8].v, 120000);
   assert.strictEqual(eq.grid[2][4].v, 1, 'количество не тронуто');
+});
+
+test('промпт OpenAI получает точные значения воды из списка библиотеки', () => {
+  const env = standardEnv();
+  env.sheets['Бибилиотека оборудования'].grid[1][5] = { v: 'нет', dv: WATER };
+  assert.deepStrictEqual(Array.from(env.run('waterChoices_()')), WATER);
+  const env2 = standardEnv();
+  assert.deepStrictEqual(Array.from(env2.run('waterChoices_()')), []);
 });
 
 test('импорт: отложенная ошибка записи показывается как ошибка, без «Добавлено»', () => {
