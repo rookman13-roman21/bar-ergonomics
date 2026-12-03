@@ -642,10 +642,18 @@ function fitToValidation_(range, value) {
   const exact = list.find(x => x.trim().toLowerCase() === v);
   if (exact) return exact;
   const pick = re => list.find(x => re.test(x.toLowerCase()));
+  // Отрицание проверяем первым: «нет, подключение не требуется» — это «нет», а не «водопровод».
+  // Явный отказ от воды → «нет»; любое другое отрицание неоднозначно («без фильтра») → пусто.
+  const negation = /(^|[\s,.;:(])(нет|не|без|no|not)(?=[\s,.;:)]|$)/.test(v);
   let guess;
-  if (/фильтр|осмос/.test(v)) guess = pick(/фильтр/);
-  else if (/^(да|yes)(\s|$|,)|водопров|обычн|подключ|холодн/.test(v)) guess = pick(/водопров/);
-  else if (/^(нет|no)(\s|$|,)|не треб|без /.test(v)) guess = pick(/^нет/);
+  if (negation) {
+    const refusal = /^(нет|no)(?=[\s,.;:]|$)|не\s+(требуется|требует|нужн|нужен|нужно)|без\s+(подключ|воды|водопров)/.test(v);
+    if (refusal) guess = pick(/^нет/);
+  } else if (/фильтр|осмос/.test(v)) {
+    guess = pick(/фильтр/);
+  } else if (/^(да|yes)(?=[\s,.;:]|$)|водопров|обычн|подключ|холодн/.test(v)) {
+    guess = pick(/водопров/);
+  }
   if (guess) return guess;
   return rule.getAllowInvalid() ? value : '';
 }

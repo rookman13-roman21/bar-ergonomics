@@ -51,7 +51,7 @@ function mkSheet(name, rows) {
         getFormula: () => peek(r, c).f || '',
         getRichTextValue: () => { const x = peek(r, c); return { getText: () => String(x.v), getLinkUrl: () => x.link || null }; },
         getRichTextValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const x = peek(r + i, c + j); return { getText: () => String(x.v), getLinkUrl: () => x.link || null }; })),
-        setValue: v => { each(x => { if (x.dv && v !== '' && !x.dv.includes(String(v))) throw new Error('В ячейке нарушены правила проверки данных: ' + v); x.v = v; delete x.f; delete x.link; }); return rng; },
+        setValue: v => { each(x => { if (x.dv && v !== '' && !x.dv.includes(String(v))) { const err = new Error('В ячейке нарушены правила проверки данных: ' + v); if (sheet.deferred) { sheet.deferred.push(err); return; } throw err; } x.v = v; delete x.f; delete x.link; }); return rng; },
         getDataValidation: () => { const x = peek(r, c); return x.dv ? { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [x.dv, true], getAllowInvalid: () => false } : null; },
         setFormula: f => { each(x => { x.f = f; x.v = ''; delete x.link; }); return rng; },
         setFormulas: fs2 => { each((x, i, j) => { x.f = fs2[i][j]; x.v = ''; }); return rng; },
@@ -97,10 +97,12 @@ function mkEnv({ locale = 'ru_RU', simpleMode = false } = {}) {
   const ctx = {
     console,
     SpreadsheetApp: {
-      getActiveSpreadsheet: () => ss, getActive: () => ss, getUi: () => ui, flush: () => {},
+      getActiveSpreadsheet: () => ss, getActive: () => ss, getUi: () => ui,
+      // как в Google: ошибка проверки данных всплывает при сбросе изменений
+      flush: () => { for (const n of Object.keys(sheets)) { const d = sheets[n].deferred; if (d && d.length) throw d.splice(0)[0]; } },
       DataValidationCriteria: { VALUE_IN_LIST: 'VALUE_IN_LIST', VALUE_IN_RANGE: 'VALUE_IN_RANGE' },
       newRichTextValue: () => { const b = { text: '', link: null, setText: t => { b.text = t; return b; }, setLinkUrl: l => { b.link = l; return b; }, build: () => ({ text: b.text, link: b.link }) }; return b; },
-      newDataValidation: () => { const b = { requireValueInList: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; },
+      newDataValidation: () => { const b = { requireValueInList: () => b, setAllowInvalid: () => b, setHelpText: () => b, build: () => ({}) }; return b; },
     },
     CacheService: { getScriptCache: () => ({ get: () => null, put: () => {}, remove: () => {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
@@ -335,6 +337,67 @@ test('импорт: непонятное значение воды — ячей�
 test('импорт: «Фильтрованная вода» с другим регистром — точное значение из списка', () => {
   const { row } = importWithWater('Фильтрованная Вода');
   assert.strictEqual(row[5].v, 'фильтрованная вода');
+});
+
+test('вода: отрицания не превращаются в подключение (ревью d1ff67e)', () => {
+  const env = standardEnv();
+  const g = env.sheets['Бибилиотека оборудования'].grid;
+  g.push(['', '', '', '', '', { v: '', dv: WATER }, '', '', '']);
+  env.ctx.__cell = env.sheets['Бибилиотека оборудования'].getRange(4, 6);
+  const fit = v => { env.ctx.__v = v; return env.run('fitToValidation_(__cell, __v)'); };
+  const cases = {
+    'нет, подключение не требуется': 'нет',
+    'без подключения к водопроводу': 'нет',
+    'нет, фильтр не нужен': 'нет',
+    'подключение не требуется': 'нет',
+    'вода не нужна': 'нет',
+    'без фильтра': '',
+    'фильтрованная, не обязательно': '',
+    'нет': 'нет',
+    'Нет': 'нет',
+    'да': 'обычная водопроводная',
+    'да, к водопроводу': 'обычная водопроводная',
+    'нужен фильтр': 'фильтрованная вода',
+    'обратный осмос': 'фильтрованная вода',
+    'холодная вода': 'обычная водопроводная',
+    'фильтрованная вода': 'фильтрованная вода',
+    'уточнить у поставщика': '',
+  };
+  for (const [inp, out] of Object.entries(cases)) assert.strictEqual(fit(inp), out, inp);
+});
+
+test('импорт: «нет, подключение не требуется» записывается как «нет»', () => {
+  const { row } = importWithWater('нет, подключение не требуется');
+  assert.strictEqual(row[5].v, 'нет');
+  assert.strictEqual(row[2].v, 'Cooleq IC-65');
+});
+
+test('автозаполнение «Оборудования»: отрицание из библиотеки переносится как «нет»', () => {
+  const env = standardEnv();
+  const lib = env.sheets['Бибилиотека оборудования'];
+  lib.grid[2][5] = { v: 'без подключения к водопроводу' };
+  const eq = env.sheets['Оборудование'];
+  eq.grid[2][7] = { v: '', dv: WATER };
+  env.ctx.__e = { source: { getActiveSheet: () => eq }, range: eq.getRange(3, 4), value: 'Кофемолка • Anfim SP2' };
+  eq.getRange(3, 4).setValue('Кофемолка • Anfim SP2');
+  eq.grid[2][1] = { v: 'Кофемолки' };
+  env.run('onEdit(__e)');
+  assert.strictEqual(eq.grid[2][7].v, 'нет');
+  assert.strictEqual(eq.grid[2][8].v, 120000);
+  assert.strictEqual(eq.grid[2][4].v, 1, 'количество не тронуто');
+});
+
+test('импорт: отложенная ошибка записи показывается как ошибка, без «Добавлено»', () => {
+  const env = standardEnv();
+  const lib = env.sheets['Бибилиотека оборудования'];
+  lib.deferred = [];
+  lib.grid.push(['', '', '', '', '', { v: '', dv: WATER }, '', '', '']);
+  env.ctx.fetchEquipmentFromUrl_ = () => ({ name: 'Льдогенератор', producer: 'Cooleq IC-65', water: 'да', price: 1, category: 'Лёд' });
+  env.ctx.fitToValidation_ = (cell, v) => v;  // имитируем значение, которое список отклонит
+  env.ctx.SpreadsheetApp.getUi().prompt = () => ({ getSelectedButton: () => 'OK', getResponseText: () => 'https://entero.ru/item/93761' });
+  env.run('importFromUrlMenu()');
+  assert.ok(env.alerts.some(a => /❌ Ошибка: В ячейке нарушены правила/.test(a)), JSON.stringify(env.alerts));
+  assert.ok(!env.alerts.some(a => /Добавлено/.test(a)));
 });
 
 // ── Аварийная заглушка (откат) ────────────────────────
