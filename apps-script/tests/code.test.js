@@ -51,7 +51,8 @@ function mkSheet(name, rows) {
         getFormula: () => peek(r, c).f || '',
         getRichTextValue: () => { const x = peek(r, c); return { getText: () => String(x.v), getLinkUrl: () => x.link || null }; },
         getRichTextValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const x = peek(r + i, c + j); return { getText: () => String(x.v), getLinkUrl: () => x.link || null }; })),
-        setValue: v => { each(x => { x.v = v; delete x.f; delete x.link; }); return rng; },
+        setValue: v => { each(x => { if (x.dv && v !== '' && !x.dv.includes(String(v))) throw new Error('В ячейке нарушены правила проверки данных: ' + v); x.v = v; delete x.f; delete x.link; }); return rng; },
+        getDataValidation: () => { const x = peek(r, c); return x.dv ? { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [x.dv, true], getAllowInvalid: () => false } : null; },
         setFormula: f => { each(x => { x.f = f; x.v = ''; delete x.link; }); return rng; },
         setFormulas: fs2 => { each((x, i, j) => { x.f = fs2[i][j]; x.v = ''; }); return rng; },
         setRichTextValue: rt => { each(x => { x.v = rt.text; x.link = rt.link; delete x.f; }); return rng; },
@@ -96,7 +97,8 @@ function mkEnv({ locale = 'ru_RU', simpleMode = false } = {}) {
   const ctx = {
     console,
     SpreadsheetApp: {
-      getActiveSpreadsheet: () => ss, getActive: () => ss, getUi: () => ui,
+      getActiveSpreadsheet: () => ss, getActive: () => ss, getUi: () => ui, flush: () => {},
+      DataValidationCriteria: { VALUE_IN_LIST: 'VALUE_IN_LIST', VALUE_IN_RANGE: 'VALUE_IN_RANGE' },
       newRichTextValue: () => { const b = { text: '', link: null, setText: t => { b.text = t; return b; }, setLinkUrl: l => { b.link = l; return b; }, build: () => ({ text: b.text, link: b.link }) }; return b; },
       newDataValidation: () => { const b = { requireValueInList: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; },
     },
@@ -297,6 +299,42 @@ test('сортировка без очередей двигает строку �
   assert.strictEqual(g[1][8].v, 'https://img/b.jpg');
   assert.strictEqual(g[1][1].f, '=IF(I2="";"";IMAGE(I2))');
   assert.strictEqual(g[2][1].f, '=IF(I3="";"";IMAGE(I3))');
+});
+
+// ── Живая приёмка 03.12: строгий список в «Подключение к воде» ──
+const WATER = ['нет', 'обычная водопроводная', 'фильтрованная вода'];
+function importWithWater(water) {
+  const env = standardEnv();
+  const g = env.sheets['Бибилиотека оборудования'].grid;
+  g.push(['', '', '', '', '', { v: '', dv: WATER }, '', '', '']);
+  env.ctx.fetchEquipmentFromUrl_ = () => ({ name: 'Льдогенератор', producer: 'Cooleq IC-65', dimensions: '448x400x798', kw: '0,28', water, price: 60306, category: 'Лёд', photo: 'https://img/c.jpg' });
+  env.ctx.__ui = null;
+  const ui = env.ctx.SpreadsheetApp.getUi();
+  ui.prompt = () => ({ getSelectedButton: () => 'OK', getResponseText: () => 'https://entero.ru/item/93761' });
+  env.run('importFromUrlMenu()');
+  return { env, row: g[3] };
+}
+
+test('импорт: «да» в воде подгоняется под список, остальные поля записаны', () => {
+  const { env, row } = importWithWater('да');
+  assert.strictEqual(row[5].v, 'обычная водопроводная');
+  assert.strictEqual(row[2].v, 'Cooleq IC-65');
+  assert.strictEqual(row[2].link, 'https://entero.ru/item/93761');
+  assert.strictEqual(row[6].v, 60306);
+  assert.strictEqual(row[7].v, 'Лёд');
+  assert.strictEqual(row[8].v, 'https://img/c.jpg');
+  assert.ok(env.alerts.some(a => /Добавлено в строку 4/.test(a)));
+});
+
+test('импорт: непонятное значение воды — ячейка пустая, импорт не падает', () => {
+  const { row } = importWithWater('уточнить у поставщика');
+  assert.strictEqual(row[5].v, '');
+  assert.strictEqual(row[2].v, 'Cooleq IC-65');
+});
+
+test('импорт: «Фильтрованная вода» с другим регистром — точное значение из списка', () => {
+  const { row } = importWithWater('Фильтрованная Вода');
+  assert.strictEqual(row[5].v, 'фильтрованная вода');
 });
 
 // ── Аварийная заглушка (откат) ────────────────────────

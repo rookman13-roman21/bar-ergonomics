@@ -616,10 +616,45 @@ function ensureEqPhotoFormula_(sheet, row) {
  * Записывает распознанную позицию в строку библиотеки — каждое поле в свой столбец
  * по заголовку, ссылку на товар — в «Название», фото — в «Ссылка на фото».
  */
+/**
+ * Подгоняет значение под выпадающий список ячейки, если он есть.
+ * Без этого строгая проверка данных (например, «Подключение к воде») отклоняет запись,
+ * а ошибка всплывает только при сбросе изменений — уже после сообщения «Добавлено».
+ * Точное совпадение без учёта регистра → смысловое для воды → пусто
+ * (или как есть, если список нестрогий).
+ */
+function fitToValidation_(range, value) {
+  if (value === undefined || value === null || String(value).trim() === '') return '';
+  const rule = range.getDataValidation();
+  if (!rule) return value;
+  const C = SpreadsheetApp.DataValidationCriteria;
+  const type = rule.getCriteriaType();
+  let list;
+  if (type === C.VALUE_IN_LIST) {
+    list = rule.getCriteriaValues()[0];
+  } else if (type === C.VALUE_IN_RANGE) {
+    list = [].concat.apply([], rule.getCriteriaValues()[0].getValues());
+  } else {
+    return value;
+  }
+  list = list.map(x => String(x)).filter(x => x.trim());
+  const v = String(value).trim().toLowerCase();
+  const exact = list.find(x => x.trim().toLowerCase() === v);
+  if (exact) return exact;
+  const pick = re => list.find(x => re.test(x.toLowerCase()));
+  let guess;
+  if (/фильтр|осмос/.test(v)) guess = pick(/фильтр/);
+  else if (/^(да|yes)(\s|$|,)|водопров|обычн|подключ|холодн/.test(v)) guess = pick(/водопров/);
+  else if (/^(нет|no)(\s|$|,)|не треб|без /.test(v)) guess = pick(/^нет/);
+  if (guess) return guess;
+  return rule.getAllowInvalid() ? value : '';
+}
+
 function writeLibraryRow_(sheet, row, data, pageUrl) {
   const set = (key, value) => {
     if (LIB[key] === undefined) return;
-    sheet.getRange(row, LIB[key] + 1).setValue(value === undefined || value === null ? '' : value);
+    const cell = sheet.getRange(row, LIB[key] + 1);
+    cell.setValue(fitToValidation_(cell, value));
   };
   set('NAME',       data.name       || '');
   set('DIMENSIONS', data.dimensions || '');
@@ -640,6 +675,9 @@ function writeLibraryRow_(sheet, row, data, pageUrl) {
   if (LIB.PHOTO !== undefined && LIB.PHOTO_URL !== undefined) {
     sheet.getRange(row, LIB.PHOTO + 1).setFormula(libPhotoFormula_(row));
   }
+  // Сбрасываем изменения здесь: ошибка записи должна попасть в catch вызывающего,
+  // а не всплыть после сообщения об успехе
+  SpreadsheetApp.flush();
   CacheService.getScriptCache().remove(LIB_CACHE_KEY);
 }
 
@@ -950,7 +988,8 @@ function fillRow_(sheet, row, libRow) {
   sheet.getRange(row, EQ.DIMENSIONS).setValue(libRow[LIB.DIMENSIONS] || '');
   // кВт — текстом, как в библиотеке: у столбца может стоять формат даты, и «3,3» превращалось в 3 марта
   sheet.getRange(row, EQ.KW).setNumberFormat('@').setValue(kw);
-  sheet.getRange(row, EQ.WATER).setValue(libRow[LIB.WATER] || '');
+  const waterCell = sheet.getRange(row, EQ.WATER);
+  waterCell.setValue(fitToValidation_(waterCell, libRow[LIB.WATER]));
   sheet.getRange(row, EQ.PRICE).setValue(parsePrice_(libRow[LIB.PRICE]));
 
   // #6: автоформула суммы = Количество × Цена, если ячейка пустая
